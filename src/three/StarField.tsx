@@ -16,6 +16,13 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
     const handleRef = useRef<StarFieldHandleBase | null>(null)
     const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
 
+    // React to quality prop changes (e.g., FPS auto-drop to 'low')
+    useEffect(() => {
+      if (quality && handleRef.current) {
+        handleRef.current.setStarCount(QUALITY_MAX_STARS[quality])
+      }
+    }, [quality])
+
     useEffect(() => {
       let disposed = false
       let animFrameId: number

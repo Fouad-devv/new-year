@@ -77,6 +77,7 @@ export function createFlower(
   camera: THREE.PerspectiveCamera,
   birthday: string,
   onPetalProgress: (progress: number) => void,
+  cameraZ = 5,
 ): FlowerHandle {
   const yearsAlive = new Date().getFullYear() - parseInt(birthday.slice(0, 4), 10)
   const petalCount = Math.max(8, Math.min(70, yearsAlive))
@@ -363,7 +364,7 @@ export function createFlower(
     // Camera orbit: gentle slow rotation from sceneElapsed=5s
     if (sceneElapsed >= 5) {
       const targetX = Math.sin(sceneElapsed * 0.3) * 0.5
-      const targetZ = 5 + Math.cos(sceneElapsed * 0.3) * 0.5
+      const targetZ = cameraZ + Math.cos(sceneElapsed * 0.3) * 0.5
       camera.position.x += (targetX - camera.position.x) * 0.02
       camera.position.z += (targetZ - camera.position.z) * 0.02
       camera.lookAt(0, 0, 0)

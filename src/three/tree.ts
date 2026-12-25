@@ -15,6 +15,7 @@ import * as THREE from 'three'
 
 export interface TreeHandle {
   tick(sceneElapsed: number): void
+  setScale(s: number): void
   dispose(): void
 }
 
@@ -44,23 +45,27 @@ export function createTree(
   onTopStarLand: () => void,
 ): TreeHandle {
 
+  // ── Root group — lets us scale the whole tree for small screens ──────────
+  const treeRoot = new THREE.Group()
+  scene.add(treeRoot)
+
   // ── Shared dummy for matrix composition ──────────────────────────────────
   const dummy = new THREE.Object3D()
 
   // ── Lighting ─────────────────────────────────────────────────────────────
   const ambientLight = new THREE.AmbientLight(0xFFF5E0, 0.6)
-  scene.add(ambientLight)
+  treeRoot.add(ambientLight)
 
   const keyLight = new THREE.DirectionalLight(0xFFF5E0, 1.2)
   keyLight.position.set(3, 5, 3)
-  scene.add(keyLight)
+  treeRoot.add(keyLight)
 
   // ── Trunk ─────────────────────────────────────────────────────────────────
   const trunkGeo = new THREE.CylinderGeometry(0.1, 0.12, 0.8, 8)
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3D1C02 })
   const trunkMesh = new THREE.Mesh(trunkGeo, trunkMat)
   trunkMesh.position.set(0, -2.4, 0)
-  scene.add(trunkMesh)
+  treeRoot.add(trunkMesh)
 
   // ── Cone layers ───────────────────────────────────────────────────────────
   const layerRadii   = [0.8, 0.65, 0.5, 0.35, 0.2]
@@ -125,7 +130,7 @@ export function createTree(
     nm.instanceColor!.needsUpdate  = true
 
     mesh.add(nm)
-    scene.add(mesh)
+    treeRoot.add(mesh)
 
     coneGeos.push(geo)
     coneMats.push(mat)
@@ -152,7 +157,7 @@ export function createTree(
     opacity: 0,
   })
   const garlandMesh = new THREE.Mesh(garlandGeo, garlandMat)
-  scene.add(garlandMesh)
+  treeRoot.add(garlandMesh)
 
   // ── Light spheres (InstancedMesh) ─────────────────────────────────────────
   const LIGHT_ROWS = 8
@@ -208,13 +213,13 @@ export function createTree(
 
   lightSphereInstances.instanceMatrix.needsUpdate = true
   lightSphereInstances.instanceColor!.needsUpdate  = true
-  scene.add(lightSphereInstances)
+  treeRoot.add(lightSphereInstances)
 
   // ── 4 recycled PointLights ────────────────────────────────────────────────
   const pointLights: THREE.PointLight[] = []
   for (let i = 0; i < 4; i++) {
     const pl = new THREE.PointLight(0xFFFFFF, 0, 2)
-    scene.add(pl)
+    treeRoot.add(pl)
     pointLights.push(pl)
   }
   let nextLightSlot = 0
@@ -284,7 +289,7 @@ export function createTree(
     mesh.position.set(pos[0]!, pos[1]!, pos[2]!)
     mesh.scale.set(0, 0, 0)
     mesh.visible = false
-    scene.add(mesh)
+    treeRoot.add(mesh)
     ornamentMeshes.push(mesh)
     ornamentMats.push(mat)
   }
@@ -310,7 +315,7 @@ export function createTree(
     mesh.position.set(gpos.x, gpos.y, gpos.z)
     mesh.scale.set(0, 0, 0)
     mesh.visible = false
-    scene.add(mesh)
+    treeRoot.add(mesh)
     giftMeshes.push(mesh)
     giftMats.push(mat)
   }
@@ -321,7 +326,7 @@ export function createTree(
   const starMesh = new THREE.Mesh(starGeo, starMat)
   starMesh.position.set(0, 3, 0)
   starMesh.visible = false
-  scene.add(starMesh)
+  treeRoot.add(starMesh)
 
   const flashGeo = new THREE.CircleGeometry(0.3, 16)
   const flashMat = new THREE.MeshBasicMaterial({
@@ -333,11 +338,11 @@ export function createTree(
   const flashMesh = new THREE.Mesh(flashGeo, flashMat)
   flashMesh.position.set(0, 1.5, 0)
   flashMesh.visible = false
-  scene.add(flashMesh)
+  treeRoot.add(flashMesh)
 
   const topStarLight = new THREE.PointLight(0xFFD36E, 0, 5)
   topStarLight.position.set(0, 1.5, 0)
-  scene.add(topStarLight)
+  treeRoot.add(topStarLight)
 
   // ── Falling snow ──────────────────────────────────────────────────────────
   const SNOW_COUNT   = 200
@@ -359,7 +364,7 @@ export function createTree(
     depthWrite: false,
   })
   const snowPoints = new THREE.Points(snowGeo, snowMat)
-  scene.add(snowPoints)
+  treeRoot.add(snowPoints)
 
   // ── State ─────────────────────────────────────────────────────────────────
   let prevElapsed  = 0
@@ -499,19 +504,24 @@ export function createTree(
     snowPosAttr.needsUpdate = true
   }
 
+  // ── setScale ──────────────────────────────────────────────────────────────
+  function setScale(s: number): void {
+    treeRoot.scale.setScalar(s)
+  }
+
   // ── dispose ───────────────────────────────────────────────────────────────
   function dispose(): void {
-    scene.remove(ambientLight)
-    scene.remove(keyLight)
+    treeRoot.remove(ambientLight)
+    treeRoot.remove(keyLight)
 
-    scene.remove(trunkMesh)
+    treeRoot.remove(trunkMesh)
     trunkGeo.dispose()
     trunkMat.dispose()
 
     for (let li = 0; li < 5; li++) {
       const cm = coneMeshes[li]!
       cm.remove(needleInstances[li]!)
-      scene.remove(cm)
+      treeRoot.remove(cm)
       coneGeos[li]!.dispose()
       coneMats[li]!.dispose()
       needleInstances[li]!.dispose()
@@ -519,46 +529,48 @@ export function createTree(
     needleGeo.dispose()
     needleMat.dispose()
 
-    scene.remove(garlandMesh)
+    treeRoot.remove(garlandMesh)
     garlandGeo.dispose()
     garlandMat.dispose()
 
-    scene.remove(lightSphereInstances)
+    treeRoot.remove(lightSphereInstances)
     lightSphereGeo.dispose()
     lightSphereMat.dispose()
     lightSphereInstances.dispose()
 
     for (const pl of pointLights) {
-      scene.remove(pl)
+      treeRoot.remove(pl)
     }
 
     for (let oi = 0; oi < 8; oi++) {
-      scene.remove(ornamentMeshes[oi]!)
+      treeRoot.remove(ornamentMeshes[oi]!)
       ornamentMats[oi]!.dispose()
     }
     ornamentGeo.dispose()
     if (nameTexture) nameTexture.dispose()
 
     for (let gi = 0; gi < 3; gi++) {
-      scene.remove(giftMeshes[gi]!)
+      treeRoot.remove(giftMeshes[gi]!)
       giftMats[gi]!.dispose()
     }
     giftGeo.dispose()
 
-    scene.remove(starMesh)
+    treeRoot.remove(starMesh)
     starGeo.dispose()
     starMat.dispose()
 
-    scene.remove(flashMesh)
+    treeRoot.remove(flashMesh)
     flashGeo.dispose()
     flashMat.dispose()
 
-    scene.remove(topStarLight)
+    treeRoot.remove(topStarLight)
 
-    scene.remove(snowPoints)
+    treeRoot.remove(snowPoints)
     snowGeo.dispose()
     snowMat.dispose()
+
+    scene.remove(treeRoot)
   }
 
-  return { tick, dispose }
+  return { tick, setScale, dispose }
 }

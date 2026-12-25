@@ -75,8 +75,14 @@ export default function ShowPage({
   audioCtx: AudioContext
   onDone: () => void
 }) {
-  // Quality detection — run once at mount
-  const qualityRef = useRef<Quality>(detectQuality())
+  // Quality — state so changes propagate to StarField prop
+  const [quality, setQuality] = useState<Quality>(() => detectQuality())
+
+  // FPS monitor: auto-drop to 'low' once after 3s below 30fps
+  const fpsDroppedRef = useRef(false)
+  const fpsBufRef = useRef(new Float64Array(60))
+  const fpsFrameIdxRef = useRef(0)
+  const fpsBelowStartRef = useRef(-1)
 
   // Dev shortcuts: substitute fake guest when ?scene= or ?t= params present
   // import.meta.env.DEV is replaced with `false` in production — dead code is stripped
@@ -160,6 +166,31 @@ export default function ShowPage({
 
   function startLoop() {
     function tick() {
+      // FPS monitoring — auto-drop to 'low' once after 3s below 30fps
+      if (!fpsDroppedRef.current) {
+        const now = performance.now()
+        const idx = fpsFrameIdxRef.current
+        fpsBufRef.current[idx % 60] = now
+        fpsFrameIdxRef.current++
+        if (idx >= 60) {
+          const oldest = fpsBufRef.current[(idx + 1) % 60]!
+          const spanMs = now - oldest
+          if (spanMs > 0) {
+            const avgFps = 60000 / spanMs
+            if (avgFps < 30) {
+              if (fpsBelowStartRef.current < 0) {
+                fpsBelowStartRef.current = now
+              } else if (now - fpsBelowStartRef.current > 3000) {
+                fpsDroppedRef.current = true
+                setQuality('low')
+              }
+            } else {
+              fpsBelowStartRef.current = -1
+            }
+          }
+        }
+      }
+
       const elapsed = audioCtx.currentTime - startOffsetRef.current
       const scene = getSceneForElapsed(elapsed)
       setCurrentScene(scene)
@@ -504,6 +535,10 @@ export default function ShowPage({
     }
 
     if (!reducedMotion) {
+      // Camera Z scaled for portrait screens so the full flower fits
+      const flowerCamZ = Math.max(1.5, 5 * window.innerWidth / window.innerHeight)
+      starFieldRef.current?.setCameraZ(flowerCamZ)
+
       import('../../three/flower').then(({ createFlower }) => {
         if (disposed) return
         const ctx3d = starFieldRef.current?.getScene()
@@ -513,6 +548,7 @@ export default function ShowPage({
           ctx3d.camera,
           effectiveGuest.birthday,
           (progress) => audioEngineRef.current?.setWaltzIntensity(progress),
+          flowerCamZ,
         )
       }).catch(() => {})
     }
@@ -595,6 +631,10 @@ export default function ShowPage({
           () => audioEngineRef.current?.chime(),
           () => audioEngineRef.current?.boom(),
         )
+        // Scale down on narrow portrait screens
+        if (window.innerWidth < 400) {
+          treeHandle.setScale(0.7)
+        }
       }).catch(() => {})
     }
 
@@ -933,7 +973,6 @@ export default function ShowPage({
     if (currentScene !== 'RETURN') return
 
     const reducedMotion = reducedMotionRef.current
-    const quality = qualityRef.current
     const maxStars = quality === 'high' ? 12000 : quality === 'mid' ? 6000 : 3000
 
     setLiveText('Happy New Year!')
@@ -1085,7 +1124,7 @@ export default function ShowPage({
         </div>
       ) : (
         <div style={{ position: 'fixed', inset: 0, filter: canvasBlurred ? 'blur(4px)' : 'none', transition: 'filter 0.5s' }}>
-          <StarField ref={starFieldRef} quality={qualityRef.current} onNoWebGL={() => setNoWebGL(true)} />
+          <StarField ref={starFieldRef} quality={quality} onNoWebGL={() => setNoWebGL(true)} />
         </div>
       )}
 
@@ -1152,7 +1191,7 @@ export default function ShowPage({
         {/* Scene 2: "Every star here is a day you've lived." */}
         <div
           className={styles.sceneText}
-          style={{ top: '30%', fontSize: '24px', opacity: scene2Opacity }}
+          style={{ top: '30%', opacity: scene2Opacity }}
         >
           {COPY.yourDaysText}
         </div>
@@ -1169,7 +1208,7 @@ export default function ShowPage({
         {/* Scene 4: flower text — fades in at t=5s, out at t=13s */}
         <div
           className={styles.sceneText}
-          style={{ top: '70%', fontSize: '24px', opacity: flowerTextOpacity }}
+          style={{ top: '70%', opacity: flowerTextOpacity }}
           aria-hidden="true"
         >
           One petal for every year of you.
@@ -1178,7 +1217,7 @@ export default function ShowPage({
         {/* Scene 5: tree text — fades in at sceneElapsed ≈ 10s */}
         <div
           className={styles.sceneText}
-          style={{ top: '15%', fontSize: '24px', opacity: treeTextOpacity }}
+          style={{ top: '15%', opacity: treeTextOpacity }}
           aria-hidden="true"
         >
           {isDecember24To26(new Date())

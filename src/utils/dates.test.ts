@@ -1,0 +1,33 @@
+import { daysAlive, daysUntilBirthday, isValidDate, isLeapYear } from './dates'
+
+it('counts days alive correctly', () => {
+  // 2003-04-18 to 2026-12-25 = 8652 days (verified via calculation)
+  expect(daysAlive('2003-04-18', new Date('2026-12-25T00:00:00Z'))).toBe(8652)
+})
+
+it('isLeapYear: 2000 yes, 2100 no, 2024 yes, 2025 no', () => {
+  expect(isLeapYear(2000)).toBe(true)
+  expect(isLeapYear(2100)).toBe(false)
+  expect(isLeapYear(2024)).toBe(true)
+  expect(isLeapYear(2025)).toBe(false)
+})
+
+it('rejects future year', () => expect(isValidDate(1, 1, 2030)).toBe(false))
+it('rejects impossible day', () => expect(isValidDate(31, 2, 2025)).toBe(false))
+it('accepts 29 Feb in leap year', () => expect(isValidDate(29, 2, 2000)).toBe(true))
+it('rejects 29 Feb in non-leap year', () => expect(isValidDate(29, 2, 2025)).toBe(false))
+
+it('daysUntilBirthday is positive for future date', () => {
+  expect(daysUntilBirthday('2003-04-18', new Date('2026-12-25T00:00:00Z'))).toBeGreaterThan(0)
+})
+
+it('daysUntilBirthday is less than 365 for future date', () => {
+  expect(daysUntilBirthday('2003-04-18', new Date('2026-12-25T00:00:00Z'))).toBeLessThan(365)
+})
+
+it('daysUntilBirthday handles Feb 29 person in non-leap year', () => {
+  // Feb 29 person: next birthday is Feb 28, 2027 from Dec 25, 2026
+  const d = daysUntilBirthday('2000-02-29', new Date('2026-12-25T00:00:00Z'))
+  expect(d).toBeGreaterThan(0)
+  expect(d).toBeLessThan(365)
+})

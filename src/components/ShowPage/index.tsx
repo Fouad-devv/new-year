@@ -126,6 +126,8 @@ export default function ShowPage({
   // Scene 7 visual state
   const [messageLines, setMessageLines] = useState<string[]>([])
   const [visibleLineCount, setVisibleLineCount] = useState(0)
+  const [year2027Docked, setYear2027Docked] = useState(false)
+  const [canvasBlurred, setCanvasBlurred] = useState(false)
 
   // Scene 8 visual state
   const [returnOverlayOpacity, setReturnOverlayOpacity] = useState(0)
@@ -814,35 +816,79 @@ export default function ShowPage({
   useEffect(() => {
     if (currentScene !== 'MESSAGE') return
 
-    // Clear the star field (2027 particles) so the message text renders on a clean canvas
-    starFieldRef.current?.reset()
-
     const reducedMotion = reducedMotionRef.current
-    setMidnightYearOpacity(0)
+
+    // Blur canvas immediately
+    setCanvasBlurred(true)
+
+    // Audio
+    audioEngineRef.current?.message()
 
     const today = new Date()
     const lines = buildMessageLines(effectiveGuest, today)
     setMessageLines(lines)
-    setVisibleLineCount(0)
 
-    audioEngineRef.current?.message()
-
-    // Birthday gold firework on enter
-    if (!reducedMotion && isTodayBirthday(effectiveGuest.birthday, today)) {
-      starFieldRef.current?.spawnFirework(0, 0.5, 0, COLORS.starGold, 80)
+    if (reducedMotion) {
+      // Skip camera animation + fireworks; show all lines at once
+      setVisibleLineCount(lines.length)
+      setMidnightYearOpacity(0)
+      setYear2027Docked(true)
+      setLiveText(lines[0] ?? '')
+      return () => {
+        setCanvasBlurred(false)
+        setYear2027Docked(false)
+      }
     }
+
+    setVisibleLineCount(0)
 
     const sceneEntry = audioCtx.currentTime
     const sceneDurationS = SCENES.MESSAGE.end - SCENES.MESSAGE.start  // 13s
     const lineDelay = 1.3
+    let disposed = false
+    let msgRaf = 0
     let lastVisibleLine = -1
     let lastFwInterval = -1
-    let msgRaf = 0
+    let lastTickTime = sceneEntry
+    let yearDockedSet = false
+    let fireworksHandle: FireworksHandle | null = null
+
+    // Capture initial camera Z for the drift-back animation
+    const initialCameraZ = starFieldRef.current?.getCameraZ() ?? 8
+
+    // Load fireworks engine
+    import('../../three/fireworks').then(({ createFireworks }) => {
+      if (disposed) return
+      const ctx3d = starFieldRef.current?.getScene()
+      if (!ctx3d) return
+      fireworksHandle = createFireworks(ctx3d.scene)
+    }).catch(() => { /* fireworks non-critical */ })
 
     function animateMessage() {
-      const elapsed = audioCtx.currentTime - sceneEntry
+      if (disposed) return
+      const now = audioCtx.currentTime
+      const dt = now - lastTickTime
+      lastTickTime = now
+      const elapsed = now - sceneEntry
 
-      // Reveal lines one at a time
+      // Camera: drift back (z +2) and up (y +1.5) over first 2s — 2027 visually retreats
+      if (elapsed <= 2) {
+        const tCam = Math.min(elapsed / 2, 1)
+        const eased = tCam * tCam * (3 - 2 * tCam)   // smoothstep
+        starFieldRef.current?.setCameraZ(initialCameraZ + eased * 2)
+        const camera = starFieldRef.current?.getScene()?.camera
+        if (camera) camera.position.y = eased * 1.5
+      }
+
+      // At 2s: clear star field, hide HTML year, show docked "✦ 2027 ✦"
+      if (!yearDockedSet && elapsed >= 2) {
+        yearDockedSet = true
+        starFieldRef.current?.reset()
+        setMidnightYearOpacity(0)
+        setYear2027Docked(true)
+      }
+
+      // Reveal message lines one at a time
       const lineIndex = Math.floor(elapsed / lineDelay)
       if (lineIndex > lastVisibleLine && lineIndex < lines.length) {
         lastVisibleLine = lineIndex
@@ -850,16 +896,19 @@ export default function ShowPage({
         setLiveText(lines[lineIndex]!)
       }
 
-      // Calmer fireworks: 1 every 3s
-      if (!reducedMotion) {
-        const fwInterval = Math.floor(elapsed / 3)
+      // Small distant fireworks: 1 every 4s
+      if (fireworksHandle !== null) {
+        const fwInterval = Math.floor(elapsed / 4)
         if (fwInterval > lastFwInterval) {
           lastFwInterval = fwInterval
-          const color = COLORS.fireworks[Math.floor(Math.random() * COLORS.fireworks.length)]!
-          const x = (Math.random() * 2 - 1) * 2
-          const y = (Math.random() * 2 - 1) * 1.5
-          starFieldRef.current?.spawnFirework(x, y, 0, color)
+          fireworksHandle.spawnRoundShell(
+            (Math.random() * 2 - 1) * 2,
+            Math.random() * 2,
+            -15,
+            COLORS.fireworks[Math.floor(Math.random() * COLORS.fireworks.length)]!,
+          )
         }
+        fireworksHandle.tick(dt)
       }
 
       if (elapsed < sceneDurationS) {
@@ -868,7 +917,14 @@ export default function ShowPage({
     }
     msgRaf = requestAnimationFrame(animateMessage)
 
-    return () => { cancelAnimationFrame(msgRaf) }
+    return () => {
+      disposed = true
+      cancelAnimationFrame(msgRaf)
+      fireworksHandle?.dispose()
+      fireworksHandle = null
+      setCanvasBlurred(false)
+      setYear2027Docked(false)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
@@ -981,7 +1037,9 @@ export default function ShowPage({
           </span>
         </div>
       ) : (
-        <StarField ref={starFieldRef} quality={qualityRef.current} onNoWebGL={() => setNoWebGL(true)} />
+        <div style={{ position: 'fixed', inset: 0, filter: canvasBlurred ? 'blur(4px)' : 'none', transition: 'filter 0.5s' }}>
+          <StarField ref={starFieldRef} quality={qualityRef.current} onNoWebGL={() => setNoWebGL(true)} />
+        </div>
       )}
 
       {/* Canvas overlay — set opaque by scene 1 useEffect, then faded out by onOpacity 0→1 */}
@@ -996,6 +1054,33 @@ export default function ShowPage({
         }}
         aria-hidden="true"
       />
+
+      {/* Scene 7: dark gradient overlay — fades in during MESSAGE to frame the text */}
+      <div
+        className={styles.messageGradient}
+        style={{ opacity: currentScene === 'MESSAGE' ? 1 : 0 }}
+        aria-hidden="true"
+      />
+
+      {/* Scene 7: docked "✦ 2027 ✦" at top once the star field clears */}
+      {year2027Docked && (
+        <div
+          style={{
+            position: 'fixed',
+            top: '5%',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            fontSize: '20px',
+            color: COLORS.starGold,
+            fontFamily: FONT_PRIMARY,
+            pointerEvents: 'none',
+            zIndex: 5,
+          }}
+          aria-hidden="true"
+        >
+          ✦ 2027 ✦
+        </div>
+      )}
 
       {/* Login page look that fades out in scene 1 */}
       <div

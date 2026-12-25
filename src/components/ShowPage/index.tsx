@@ -932,31 +932,70 @@ export default function ShowPage({
   useEffect(() => {
     if (currentScene !== 'RETURN') return
 
-    setLiveText('Happy New Year!')
-    audioEngineRef.current?.fadeOut()
-
     const reducedMotion = reducedMotionRef.current
+    const quality = qualityRef.current
+    const maxStars = quality === 'high' ? 12000 : quality === 'mid' ? 6000 : 3000
+
+    setLiveText('Happy New Year!')
 
     if (!reducedMotion) {
       starFieldRef.current?.setTimeSource(() => audioCtx.currentTime)
       starFieldRef.current?.fallAsSnow()
-      const toNDC = loginStarNDCRef.current
-      const fromNDC = { x: 0, y: 0 }
-      starFieldRef.current?.spawnReturnStar(fromNDC, toNDC)
+    } else {
+      setReturnOverlayOpacity(1)
     }
 
-    // Fade login overlay back in over 5s driven by audioCtx time
+    audioEngineRef.current?.message()
+
     const sceneEntry = audioCtx.currentTime
-    const fadeDuration = 5
+    let spawnedReturnStar = false
+    let audioFadedOut = false
+    let loginFadeStarted = false
+    let completed = false
     let returnRaf = 0
 
     function animateReturn() {
       const elapsed = audioCtx.currentTime - sceneEntry
-      const t = Math.min(elapsed / fadeDuration, 1)
-      setReturnOverlayOpacity(t)
-      if (t < 1) {
-        returnRaf = requestAnimationFrame(animateReturn)
+
+      if (!reducedMotion) {
+        // Fade stars 0–3s
+        if (elapsed < 3) {
+          starFieldRef.current?.setStarCount(Math.round((1 - elapsed / 3) * maxStars))
+        } else {
+          starFieldRef.current?.setStarCount(0)
+        }
+
+        // Spawn return star at t=3
+        if (!spawnedReturnStar && elapsed >= 3) {
+          spawnedReturnStar = true
+          starFieldRef.current?.spawnReturnStar({ x: 0, y: 0 }, loginStarNDCRef.current)
+        }
       }
+
+      // Audio fadeout at t=5
+      if (!audioFadedOut && elapsed >= 5) {
+        audioFadedOut = true
+        audioEngineRef.current?.fadeOut()
+      }
+
+      // Login fade-in t=7–8
+      if (!loginFadeStarted && elapsed >= 7) {
+        loginFadeStarted = true
+      }
+      if (loginFadeStarted && elapsed >= 7) {
+        setReturnOverlayOpacity(Math.min((elapsed - 7) / 1, 1))
+      }
+
+      // Complete at t=8
+      if (!completed && elapsed >= 8) {
+        completed = true
+        audioEngineRef.current?.dispose()
+        starFieldRef.current?.dispose()
+        onDone()
+        return
+      }
+
+      returnRaf = requestAnimationFrame(animateReturn)
     }
     returnRaf = requestAnimationFrame(animateReturn)
 

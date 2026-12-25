@@ -978,12 +978,14 @@ export default function ShowPage({
         audioEngineRef.current?.fadeOut()
       }
 
-      // Login fade-in t=7–8
-      if (!loginFadeStarted && elapsed >= 7) {
-        loginFadeStarted = true
-      }
-      if (loginFadeStarted && elapsed >= 7) {
-        setReturnOverlayOpacity(Math.min((elapsed - 7) / 1, 1))
+      // Login fade-in t=7–8 (skip if reducedMotion — opacity already 1)
+      if (!reducedMotion) {
+        if (!loginFadeStarted && elapsed >= 7) {
+          loginFadeStarted = true
+        }
+        if (loginFadeStarted && elapsed >= 7) {
+          setReturnOverlayOpacity(Math.min((elapsed - 7) / 1, 1))
+        }
       }
 
       // Complete at t=8
@@ -999,7 +1001,13 @@ export default function ShowPage({
     }
     returnRaf = requestAnimationFrame(animateReturn)
 
-    return () => { cancelAnimationFrame(returnRaf) }
+    return () => {
+      cancelAnimationFrame(returnRaf)
+      if (!completed) {
+        audioEngineRef.current?.dispose()
+        starFieldRef.current?.dispose()
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 

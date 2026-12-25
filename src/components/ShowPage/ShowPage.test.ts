@@ -1,40 +1,42 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { SCENES } from '../../config'
 import type { SceneName } from '../../types'
+import { detectQuality } from './index'
 
 // ---------------------------------------------------------------------------
-// Quality detection logic (mirrors detectQuality in index.tsx)
+// Quality detection logic — pure logic tests via local mirror
+// (keep these fast and DOM-free; navigator tests use the real import below)
 // ---------------------------------------------------------------------------
 
-function detectQuality(dpr: number, cores: number, mem: number): 'high' | 'mid' | 'low' {
+function detectQualityPure(dpr: number, cores: number, mem: number): 'high' | 'mid' | 'low' {
   if (dpr >= 2 && cores >= 4) return 'high'
   if (cores <= 2 || mem <= 2) return 'low'
   return 'mid'
 }
 
-describe('detectQuality', () => {
+describe('detectQuality (pure logic)', () => {
   it('returns high when dpr >= 2 and cores >= 4', () => {
-    expect(detectQuality(2, 4, 8)).toBe('high')
-    expect(detectQuality(3, 8, 8)).toBe('high')
-    expect(detectQuality(2, 4, 2)).toBe('high')   // dpr+cores win over low mem
+    expect(detectQualityPure(2, 4, 8)).toBe('high')
+    expect(detectQualityPure(3, 8, 8)).toBe('high')
+    expect(detectQualityPure(2, 4, 2)).toBe('high')   // dpr+cores win over low mem
   })
 
   it('returns low when cores <= 2 (even with high dpr)', () => {
-    expect(detectQuality(1, 2, 8)).toBe('low')
-    expect(detectQuality(3, 1, 8)).toBe('low')
+    expect(detectQualityPure(1, 2, 8)).toBe('low')
+    expect(detectQualityPure(3, 1, 8)).toBe('low')
   })
 
   it('returns low when deviceMemory <= 2', () => {
-    expect(detectQuality(1, 4, 2)).toBe('low')
-    expect(detectQuality(1, 4, 1)).toBe('low')
+    expect(detectQualityPure(1, 4, 2)).toBe('low')
+    expect(detectQualityPure(1, 4, 1)).toBe('low')
   })
 
   it('returns mid for typical mobile: dpr=1, cores=4, mem=4', () => {
-    expect(detectQuality(1, 4, 4)).toBe('mid')
+    expect(detectQualityPure(1, 4, 4)).toBe('mid')
   })
 
   it('returns mid for dpr=1.5, cores=4, mem=8', () => {
-    expect(detectQuality(1.5, 4, 8)).toBe('mid')
+    expect(detectQualityPure(1.5, 4, 8)).toBe('mid')
   })
 })
 
@@ -46,21 +48,33 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('detectQuality with navigator mocks', () => {
+describe('detectQuality (real export, navigator mocks)', () => {
   it('returns high when devicePixelRatio >= 2 and hardwareConcurrency >= 4', () => {
     Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true })
     Object.defineProperty(navigator, 'hardwareConcurrency', { value: 4, configurable: true })
     Object.defineProperty(navigator, 'deviceMemory', { value: 8, configurable: true, writable: true })
-    // Test via pure function mirror (no DOM import needed)
-    expect(detectQuality(2, 4, 8)).toBe('high')
+    expect(detectQuality()).toBe('high')
   })
 
   it('returns low when hardwareConcurrency <= 2', () => {
-    expect(detectQuality(1, 2, 8)).toBe('low')
+    Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true })
+    Object.defineProperty(navigator, 'hardwareConcurrency', { value: 2, configurable: true })
+    Object.defineProperty(navigator, 'deviceMemory', { value: 8, configurable: true, writable: true })
+    expect(detectQuality()).toBe('low')
   })
 
   it('returns low when deviceMemory <= 2', () => {
-    expect(detectQuality(1, 4, 2)).toBe('low')
+    Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true })
+    Object.defineProperty(navigator, 'hardwareConcurrency', { value: 4, configurable: true })
+    Object.defineProperty(navigator, 'deviceMemory', { value: 2, configurable: true, writable: true })
+    expect(detectQuality()).toBe('low')
+  })
+
+  it('returns mid for typical desktop: dpr=1, cores=4, mem=4', () => {
+    Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true })
+    Object.defineProperty(navigator, 'hardwareConcurrency', { value: 4, configurable: true })
+    Object.defineProperty(navigator, 'deviceMemory', { value: 4, configurable: true, writable: true })
+    expect(detectQuality()).toBe('mid')
   })
 })
 

@@ -13,6 +13,8 @@ export interface GeneratedGuests {
   entries: Record<string, { iv: string; ciphertext: string }>  // key = id hex
 }
 
+export type MovementName = 'sugarPlum' | 'waltz' | 'jingle' | 'auld'
+
 export interface AudioEngineInterface {
   startMusicBox(): void
   startPads(): void
@@ -22,5 +24,13 @@ export interface AudioEngineInterface {
   fadeOut(): void
   setMute(m: boolean): void
   chime(): void
-  boom(): void
+  boom(size?: 'small' | 'large'): void
+  setTimeSource(fn: () => number): void
+  // New movement system
+  startMovement(name: MovementName): void
+  transitionTo(name: MovementName, fadeMs?: number): void
+  sparkleChime(): void
+  bellStrike(pitch?: number): void
+  setWaltzIntensity(v: number): void
+  dispose(): void
 }

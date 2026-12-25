@@ -1,4 +1,4 @@
-import type { AudioEngineInterface } from '../types'
+import type { AudioEngineInterface, MovementName } from '../types'
 import {
   musicBox,
   pad,
@@ -8,24 +8,61 @@ import {
   createReverb,
 } from './instruments'
 import { MELODY, BEAT_DURATION } from './auld-lang-syne'
+import { startSugarPlum } from './movements/sugarPlum'
+import { startWaltz } from './movements/waltz'
+import { startJingle } from './movements/jingle'
+import { startAuld } from './movements/auld'
+
+type MovementStartFn = (ctx: AudioContext, out: GainNode, reverb: ConvolverNode) => () => void
 
 export class AudioEngine implements AudioEngineInterface {
-  private ctx: AudioContext
-  private masterGain: GainNode
-  private muteGain: GainNode
-  private reverb: ConvolverNode
+  private readonly ctx: AudioContext
+  private readonly masterGain: GainNode
+  private readonly muteGain: GainNode
+  private readonly reverb: ConvolverNode
+  private readonly compressor: DynamicsCompressorNode
+  private readonly movementGains: Readonly<Record<MovementName, GainNode>>
+
   private padOscillators: OscillatorNode[] = []
   private melodyGains: GainNode[] = []
+  private movementStop: (() => void) | null = null
+  private currentMovement: MovementName | null = null
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx
-    this.masterGain = ctx.createGain()
+
+    // Signal chain: instruments → masterGain → compressor → muteGain → destination
+    this.compressor = ctx.createDynamicsCompressor()
+    this.compressor.threshold.value = -6
+    this.compressor.ratio.value = 8
+    this.compressor.knee.value = 3
+
     this.muteGain = ctx.createGain()
-    this.masterGain.connect(this.muteGain)
-    this.muteGain.connect(ctx.destination)
+    this.masterGain = ctx.createGain()
     this.masterGain.gain.value = 0.3
-    this.reverb = createReverb(ctx)
+
+    this.masterGain.connect(this.compressor)
+    this.compressor.connect(this.muteGain)
+    this.muteGain.connect(ctx.destination)
+
+    // Reverb — 1.5s synthetic impulse, feeds back into masterGain
+    this.reverb = createReverb(ctx, 1.5)
     this.reverb.connect(this.masterGain)
+
+    // Per-movement gain nodes (all start silent)
+    const sg = ctx.createGain(); sg.gain.value = 0; sg.connect(this.masterGain)
+    const wg = ctx.createGain(); wg.gain.value = 0; wg.connect(this.masterGain)
+    const jg = ctx.createGain(); jg.gain.value = 0; jg.connect(this.masterGain)
+    const ag = ctx.createGain(); ag.gain.value = 0; ag.connect(this.masterGain)
+    this.movementGains = { sugarPlum: sg, waltz: wg, jingle: jg, auld: ag }
+  }
+
+  // ── Safety helper ──────────────────────────────────────────────────────────
+
+  private resume(): void {
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume()
+    }
   }
 
   private clearMelody(): void {
@@ -35,9 +72,11 @@ export class AudioEngine implements AudioEngineInterface {
     this.melodyGains = []
   }
 
+  // ── Existing ShowPage methods (kept intact) ────────────────────────────────
+
   startMusicBox(): void {
+    this.resume()
     this.clearMelody()
-    // Play first 8 notes of MELODY, solo music box, soft
     let time = this.ctx.currentTime
     for (let i = 0; i < 8 && i < MELODY.length; i++) {
       const note = MELODY[i]!
@@ -49,10 +88,10 @@ export class AudioEngine implements AudioEngineInterface {
   }
 
   startPads(): void {
+    this.resume()
     this.clearMelody()
     const ctx = this.ctx
     const when = ctx.currentTime
-    // Sustained pads on G/B/D chord tones (G3=196, B3=247, D4=294), looping softly
     const chordFreqs = [196, 247, 294]
     for (const freq of chordFreqs) {
       const osc1 = ctx.createOscillator()
@@ -82,7 +121,6 @@ export class AudioEngine implements AudioEngineInterface {
       this.padOscillators.push(osc1, osc2)
     }
 
-    // Continue melody over the pads
     let time = when
     for (const note of MELODY) {
       const node = musicBox(ctx, note.freq, time, 0.2)
@@ -93,11 +131,11 @@ export class AudioEngine implements AudioEngineInterface {
   }
 
   startBells(): void {
+    this.resume()
     this.clearMelody()
     const ctx = this.ctx
     const when = ctx.currentTime
 
-    // Bell tones on chord tones
     const bellFreqs = [392, 494, 587]
     for (const freq of bellFreqs) {
       const node = bell(ctx, freq, when, 0.2)
@@ -105,12 +143,10 @@ export class AudioEngine implements AudioEngineInterface {
       this.melodyGains.push(node)
     }
 
-    // Bass note G2 (98Hz) pad, slightly louder
     const bassNode = pad(ctx, 98, when, 7, 0.08)
     bassNode.connect(this.masterGain)
     this.melodyGains.push(bassNode)
 
-    // Continue melody with bell tones
     let time = when + 0.5
     for (const note of MELODY) {
       const node = bell(ctx, note.freq, time, 0.12)
@@ -121,24 +157,22 @@ export class AudioEngine implements AudioEngineInterface {
   }
 
   midnight(): void {
+    this.resume()
     const ctx = this.ctx
     const when = ctx.currentTime
 
     this.boom()
 
-    // Ramp masterGain to 0.9 over 0.1s
     this.masterGain.gain.cancelScheduledValues(when)
     this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, when)
     this.masterGain.gain.linearRampToValueAtTime(0.9, when + 0.1)
 
-    // All instruments at max intensity — bells across the range
     const bellFreqs = [392, 494, 587, 784]
     for (const freq of bellFreqs) {
       const node = bell(ctx, freq, when, 0.5)
       node.connect(this.masterGain)
     }
 
-    // Full chord pads — short duration so they self-terminate before message() at ~t=27s
     const chordFreqs = [98, 196, 294, 392]
     for (const freq of chordFreqs) {
       const node = pad(ctx, freq, when, 2.5, 0.25)
@@ -147,22 +181,20 @@ export class AudioEngine implements AudioEngineInterface {
   }
 
   message(): void {
+    this.resume()
     this.clearMelody()
     const ctx = this.ctx
     const when = ctx.currentTime
 
-    // Stop pad oscillators
     for (const osc of this.padOscillators) {
       try { osc.stop(when + 0.1) } catch { /* already stopped */ }
     }
     this.padOscillators = []
 
-    // Reduce masterGain to 0.4 over 1s
     this.masterGain.gain.cancelScheduledValues(when)
     this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, when)
     this.masterGain.gain.linearRampToValueAtTime(0.4, when + 1)
 
-    // Calm music box melody
     let time = when
     for (const note of MELODY) {
       const node = musicBox(ctx, note.freq, time, 0.2)
@@ -184,15 +216,122 @@ export class AudioEngine implements AudioEngineInterface {
   }
 
   chime(): void {
-    const freq = 1200 + Math.random() * 800 // 1200–2000 Hz
+    this.resume()
+    const freq = 1200 + Math.random() * 800
     const node = chimeInstrument(this.ctx, freq, this.ctx.currentTime, 0.08)
     node.connect(this.masterGain)
   }
 
-  boom(): void {
+  boom(size?: 'small' | 'large'): void {
+    this.resume()
+    const gainValue = size === 'large' ? 0.8 : 0.5
     const delay = Math.random() * 0.05
-    const node = boomInstrument(this.ctx, this.ctx.currentTime + delay, 0.5)
+    const node = boomInstrument(this.ctx, this.ctx.currentTime + delay, gainValue)
     node.connect(this.masterGain)
+  }
+
+  setTimeSource(_fn: () => number): void {
+    // AudioEngine derives timing from AudioContext.currentTime directly
+  }
+
+  // ── New movement system ────────────────────────────────────────────────────
+
+  private getMovementStart(name: MovementName): MovementStartFn {
+    const starts: Record<MovementName, MovementStartFn> = {
+      sugarPlum: startSugarPlum,
+      waltz: startWaltz,
+      jingle: startJingle,
+      auld: startAuld,
+    }
+    return starts[name]
+  }
+
+  startMovement(name: MovementName): void {
+    this.resume()
+
+    // Stop previous movement if any
+    if (this.movementStop) {
+      this.movementStop()
+      this.movementStop = null
+    }
+    // Silence old movement gain
+    if (this.currentMovement) {
+      const oldG = this.movementGains[this.currentMovement]
+      oldG.gain.cancelScheduledValues(this.ctx.currentTime)
+      oldG.gain.setValueAtTime(0, this.ctx.currentTime)
+    }
+
+    // Fade in new movement gain
+    const gain = this.movementGains[name]
+    gain.gain.cancelScheduledValues(this.ctx.currentTime)
+    gain.gain.setValueAtTime(0, this.ctx.currentTime)
+    gain.gain.linearRampToValueAtTime(1, this.ctx.currentTime + 0.1)
+
+    this.movementStop = this.getMovementStart(name)(this.ctx, gain, this.reverb)
+    this.currentMovement = name
+  }
+
+  transitionTo(name: MovementName, fadeMs = 800): void {
+    this.resume()
+    const fadeS = fadeMs / 1000
+    const now = this.ctx.currentTime
+
+    // Fade out current movement
+    if (this.currentMovement && this.currentMovement !== name) {
+      const oldG = this.movementGains[this.currentMovement]
+      oldG.gain.cancelScheduledValues(now)
+      oldG.gain.setValueAtTime(oldG.gain.value, now)
+      oldG.gain.linearRampToValueAtTime(0, now + fadeS)
+
+      const prevStop = this.movementStop
+      if (prevStop) {
+        setTimeout(() => prevStop(), fadeMs + 100)
+      }
+      this.movementStop = null
+    }
+
+    // Fade in new movement
+    const newG = this.movementGains[name]
+    newG.gain.cancelScheduledValues(now)
+    newG.gain.setValueAtTime(0, now)
+    newG.gain.linearRampToValueAtTime(1, now + fadeS)
+
+    this.movementStop = this.getMovementStart(name)(this.ctx, newG, this.reverb)
+    this.currentMovement = name
+  }
+
+  sparkleChime(): void {
+    this.resume()
+    const freq = 800 + Math.random() * 1200
+    const node = chimeInstrument(this.ctx, freq, this.ctx.currentTime, 0.06)
+    node.connect(this.masterGain)
+  }
+
+  bellStrike(pitch = 523.25): void {
+    this.resume()
+    const node = bell(this.ctx, pitch, this.ctx.currentTime, 0.4)
+    node.connect(this.masterGain)
+  }
+
+  setWaltzIntensity(v: number): void {
+    if (this.currentMovement !== 'waltz') return
+    const waltzG = this.movementGains.waltz
+    const target = 0.5 + v * 0.5
+    waltzG.gain.cancelScheduledValues(this.ctx.currentTime)
+    waltzG.gain.setValueAtTime(waltzG.gain.value, this.ctx.currentTime)
+    waltzG.gain.linearRampToValueAtTime(target, this.ctx.currentTime + 0.1)
+  }
+
+  dispose(): void {
+    if (this.movementStop) {
+      this.movementStop()
+      this.movementStop = null
+    }
+    for (const osc of this.padOscillators) {
+      try { osc.stop() } catch { /* ok */ }
+    }
+    this.clearMelody()
+    try { this.masterGain.disconnect() } catch { /* ok */ }
   }
 }
 

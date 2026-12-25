@@ -1,15 +1,57 @@
-export function createReverb(ctx: AudioContext): ConvolverNode {
-  const length = Math.floor(ctx.sampleRate * 0.5)
+export function createReverb(ctx: AudioContext, duration = 1.5): ConvolverNode {
+  const length = Math.floor(ctx.sampleRate * duration)
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate)
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch)
     for (let i = 0; i < length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2)
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-3 * i / length)
     }
   }
   const convolver = ctx.createConvolver()
   convolver.buffer = buffer
   return convolver
+}
+
+/** Celesta-style note: sine with 0.01s attack and 0.6s exponential decay. */
+export function celestaNote(ctx: AudioContext, freq: number, when: number, gain: number): GainNode {
+  const osc = ctx.createOscillator()
+  osc.type = 'sine'
+  osc.frequency.value = freq
+
+  const envelope = ctx.createGain()
+  envelope.gain.setValueAtTime(0, when)
+  envelope.gain.linearRampToValueAtTime(gain, when + 0.01)
+  envelope.gain.exponentialRampToValueAtTime(0.0001, when + 0.6)
+
+  osc.connect(envelope)
+  osc.start(when)
+  osc.stop(when + 0.7)
+
+  return envelope
+}
+
+/** Harp-pluck: sine through bandpass filter, exponential 0.4s decay. */
+export function harpPluck(ctx: AudioContext, freq: number, when: number, gain: number): GainNode {
+  const osc = ctx.createOscillator()
+  osc.type = 'sine'
+  osc.frequency.value = freq
+
+  const filter = ctx.createBiquadFilter()
+  filter.type = 'bandpass'
+  filter.frequency.value = 800
+  filter.Q.value = 5
+
+  const envelope = ctx.createGain()
+  envelope.gain.setValueAtTime(0, when)
+  envelope.gain.linearRampToValueAtTime(gain, when + 0.001)
+  envelope.gain.exponentialRampToValueAtTime(0.0001, when + 0.4)
+
+  osc.connect(filter)
+  filter.connect(envelope)
+  osc.start(when)
+  osc.stop(when + 0.5)
+
+  return envelope
 }
 
 export function musicBox(ctx: AudioContext, freq: number, when = ctx.currentTime, gain = 0.4): GainNode {

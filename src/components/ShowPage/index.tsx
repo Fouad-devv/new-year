@@ -107,6 +107,9 @@ export default function ShowPage({
   // Scene 3 visual state
   const textPositionsRef = useRef<Array<{ x: number; y: number }> | null>(null)
 
+  // Scene 4 visual state
+  const [flowerTextOpacity, setFlowerTextOpacity] = useState(0)
+
   // Scene 6 visual state (reduced-motion only year text)
   const [midnightYear, setMidnightYear] = useState('')
   const [midnightYearOpacity, setMidnightYearOpacity] = useState(0)
@@ -464,15 +467,75 @@ export default function ShowPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
-  // Scene 4: Flower (25–40s) — stub
+  // Scene 4: Flower (25–40s)
   useEffect(() => {
     if (currentScene !== 'FLOWER') return
+
     setScene2Opacity(0)
-    setLiveText('A flower blooms.')
+    setLiveText('One petal for every year of you.')
+
+    audioEngineRef.current?.transitionTo('waltz', 2000)
+
+    const sceneEntry = audioCtx.currentTime
+    const reducedMotion = reducedMotionRef.current
+    let flowerHandle: { tick(e: number): void; dispose(): void } | null = null
+    let flowerRaf = 0
+    let disposed = false
+    let textShown = false
+    let textHidden = false
+
+    // Reduced motion: skip 3D, show text immediately
+    if (reducedMotion) {
+      setFlowerTextOpacity(1)
+      textShown = true
+    }
+
+    if (!reducedMotion) {
+      import('../../three/flower').then(({ createFlower }) => {
+        if (disposed) return
+        const ctx3d = starFieldRef.current?.getScene()
+        if (!ctx3d) return
+        flowerHandle = createFlower(
+          ctx3d.scene,
+          ctx3d.camera,
+          effectiveGuest.birthday,
+          (progress) => audioEngineRef.current?.setWaltzIntensity(progress),
+        )
+      }).catch(() => {})
+    }
+
+    function animateFlower() {
+      if (disposed) return
+      const sceneElapsed = audioCtx.currentTime - sceneEntry
+      const sceneDuration = SCENES.FLOWER.end - SCENES.FLOWER.start  // 15s
+      flowerHandle?.tick(sceneElapsed)
+      auroraRef.current?.tick(sceneElapsed)  // aurora still fading out
+
+      // Text fade in at sceneElapsed=5s, fade out at 13s (CSS transition handles smoothing)
+      if (!textShown && sceneElapsed >= 5) {
+        textShown = true
+        setFlowerTextOpacity(1)
+      }
+      if (textShown && !textHidden && sceneElapsed >= 13) {
+        textHidden = true
+        setFlowerTextOpacity(0)
+      }
+
+      if (sceneElapsed < sceneDuration) {
+        flowerRaf = requestAnimationFrame(animateFlower)
+      }
+    }
+    flowerRaf = requestAnimationFrame(animateFlower)
+
     return () => {
+      disposed = true
+      cancelAnimationFrame(flowerRaf)
+      flowerHandle?.dispose()
       auroraRef.current?.dispose()
       auroraRef.current = null
+      setFlowerTextOpacity(0)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
   // Scene 5: Tree (40–55s) — stub
@@ -771,6 +834,15 @@ export default function ShowPage({
           aria-hidden="true"
         >
           {dayCounter.toLocaleString()}
+        </div>
+
+        {/* Scene 4: flower text — fades in at t=5s, out at t=13s */}
+        <div
+          className={styles.sceneText}
+          style={{ top: '70%', fontSize: '24px', opacity: flowerTextOpacity }}
+          aria-hidden="true"
+        >
+          One petal for every year of you.
         </div>
 
         {/* Scene 3: name watermark — screen-reader only; visual name is rendered by WebGL particles */}

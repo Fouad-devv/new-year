@@ -94,8 +94,8 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
         spawnFirework(x: number, y: number, z: number, color: string, particleCount?: number) {
           handleRef.current?.spawnFirework(x, y, z, color, particleCount)
         },
-        spawnReturnStar() {
-          handleRef.current?.spawnReturnStar()
+        spawnReturnStar(fromNDC: { x: number; y: number }, toNDC: { x: number; y: number }) {
+          handleRef.current?.spawnReturnStar(fromNDC, toNDC)
         },
         setTimeSource(fn: () => number) {
           handleRef.current?.setTimeSource(fn)

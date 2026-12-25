@@ -16,7 +16,7 @@ export interface StarFieldHandle {
   getCameraZ(): number
   tick(time: number, delta: number): void
   spawnFirework(x: number, y: number, z: number, color: string, particleCount?: number): void
-  spawnReturnStar(): void
+  spawnReturnStar(fromNDC: { x: number; y: number }, toNDC: { x: number; y: number }): void
   setTimeSource(fn: () => number): void
   dispose(): void
   onStarIgnited: (() => void) | null
@@ -209,7 +209,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       progresses[i] = 0
     }
 
-    // Scatter remaining stars off-screen (behind camera at z=-20) so they don't cover the text
+    // Scatter remaining stars to random sky positions so they don't form a visible spiral
     for (let i = n; i < activeCount; i++) {
       const cp = progresses[i]!
       const tx = targets[i * 3]!
@@ -219,9 +219,10 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       positions[i * 3 + 1] = positions[i * 3 + 1]! * (1 - cp) + ty * cp
       positions[i * 3 + 2] = positions[i * 3 + 2]! * (1 - cp) + tz * cp
       progresses[i] = 0
-      targets[i * 3] = (Math.random() * 2 - 1) * 20
-      targets[i * 3 + 1] = (Math.random() * 2 - 1) * 20
-      targets[i * 3 + 2] = -20
+      // Random sky position: spread across visible frustum, z behind text plane
+      targets[i * 3] = (Math.random() * 2 - 1) * 5
+      targets[i * 3 + 1] = (Math.random() * 2 - 1) * 3
+      targets[i * 3 + 2] = -(2 + Math.random() * 6)
     }
     posAttr.needsUpdate = true
     targetAttr.needsUpdate = true
@@ -417,7 +418,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     }
   `
 
-  function spawnFirework(x: number, y: number, z: number, color: string, particleCount = 60): void {
+  function spawnFirework(x: number, y: number, z: number, color: string, particleCount = 120): void {
     const col = new THREE.Color(color)
     const count = particleCount
 
@@ -434,7 +435,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
 
       const theta = Math.random() * Math.PI * 2
       const phi = Math.acos(2 * Math.random() - 1)
-      const r = 2.0
+      const r = 4.0  // doubled velocity spread
       fwTarget[i * 3] = x + r * Math.sin(phi) * Math.cos(theta)
       fwTarget[i * 3 + 1] = y + r * Math.sin(phi) * Math.sin(theta)
       fwTarget[i * 3 + 2] = z + r * Math.cos(phi)
@@ -442,7 +443,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       fwColors[i * 3] = col.r
       fwColors[i * 3 + 1] = col.g
       fwColors[i * 3 + 2] = col.b
-      fwSizes[i] = 2.5
+      fwSizes[i] = 3.75  // size × 1.5
     }
 
     const fwGeo = new THREE.BufferGeometry()
@@ -467,9 +468,32 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     const fwPoints = new THREE.Points(fwGeo, fwMat)
     scene.add(fwPoints)
 
+    // Core flash: single bright point at origin that fades in 0.3s then disappears
+    const corePos = new Float32Array([x, y, z])
+    const coreProg = new Float32Array([0])
+    const coreGeo = new THREE.BufferGeometry()
+    const corePosAttr = new THREE.BufferAttribute(corePos, 3)
+    coreGeo.setAttribute('position', corePosAttr)
+    coreGeo.setAttribute('aTarget', new THREE.BufferAttribute(corePos.slice(), 3))
+    coreGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array([40]), 1))
+    coreGeo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array([col.r, col.g, col.b]), 3))
+    const coreProgAttr = new THREE.BufferAttribute(coreProg, 1)
+    coreProgAttr.setUsage(THREE.DynamicDrawUsage)
+    coreGeo.setAttribute('aProgress', coreProgAttr)
+    const coreMat = new THREE.ShaderMaterial({
+      vertexShader: FW_VERT,
+      fragmentShader: FW_FRAG,
+      uniforms: { uGlobalAlpha: { value: 1.0 }, uPixelRatio: { value: getPixelRatio() } },
+      transparent: true,
+      depthWrite: false,
+    })
+    const corePoints = new THREE.Points(coreGeo, coreMat)
+    scene.add(corePoints)
+
     const expandDuration = 1.5
     const fadeDuration = 0.5
     const totalDuration = expandDuration + fadeDuration
+    const coreFlashDuration = 0.3
     const startS = getTime()
 
     function animateFw() {
@@ -496,16 +520,42 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       requestAnimationFrame(animateFw)
     }
     requestAnimationFrame(animateFw)
+
+    function animateCore() {
+      const elapsed = getTime() - startS
+      if (isDisposed || elapsed >= coreFlashDuration) {
+        scene.remove(corePoints)
+        coreGeo.dispose()
+        coreMat.dispose()
+        return
+      }
+      // Fade in then out within 0.3s: peak at 0.15s
+      const t = elapsed / coreFlashDuration
+      const alpha = t < 0.5 ? t * 2 : (1 - t) * 2
+      coreMat.uniforms.uGlobalAlpha.value = alpha
+      requestAnimationFrame(animateCore)
+    }
+    requestAnimationFrame(animateCore)
   }
 
-  function spawnReturnStar(): void {
+  function spawnReturnStar(fromNDC: { x: number; y: number }, toNDC: { x: number; y: number }): void {
     // After fallAsSnow, positions[0..2] holds star 0's last blended position (progress reset to 0)
     const sx = positions[0] ?? 0
     const sy = positions[1] ?? 0
     const sz = positions[2] ?? 0
 
-    // Target: toward camera center (login star is always at screen center = world origin at z=3)
-    const tx = 0, ty = 0, tz = 3
+    void fromNDC // start is taken from star world position above
+
+    // Convert toNDC (login star screen position) to world coords at z=3
+    const targetZ = 3
+    const v = new THREE.Vector3(toNDC.x, toNDC.y, -1)
+    v.unproject(camera)
+    const camPos = camera.position
+    const dir = new THREE.Vector3().subVectors(v, camPos).normalize()
+    const tParam = dir.z !== 0 ? (targetZ - camPos.z) / dir.z : 0
+    const tx = camPos.x + dir.x * tParam
+    const ty = camPos.y + dir.y * tParam
+    const tz = targetZ
 
     const rsPos = new Float32Array([sx, sy, sz])
     const rsTarget = new Float32Array([tx, ty, tz])
@@ -574,7 +624,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     getCameraZ() { return camera.position.z },
     tick,
     spawnFirework,
-    spawnReturnStar,
+    spawnReturnStar: (fromNDC: { x: number; y: number }, toNDC: { x: number; y: number }) => spawnReturnStar(fromNDC, toNDC),
     setTimeSource,
     dispose,
     get onStarIgnited() {

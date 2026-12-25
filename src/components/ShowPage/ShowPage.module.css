@@ -60,14 +60,14 @@
 }
 
 .nameWatermark {
+  /* Visually hidden — kept in DOM for screen readers only */
   position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  color: white;
-  font-family: 'Fraunces', serif;
-  white-space: nowrap;
-  transition: opacity 2s ease;
+  opacity: 0;
+  pointer-events: none;
+  clip: rect(0, 0, 0, 0);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
 }
 
 .midnightYear {

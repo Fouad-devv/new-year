@@ -18,6 +18,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneObjects {
   camera.position.z = 5
 
   const scene = new THREE.Scene()
+  scene.background = new THREE.Color('#0B1033')
 
   // ResizeObserver to handle container resize
   let resizeObserver: ResizeObserver | null = null

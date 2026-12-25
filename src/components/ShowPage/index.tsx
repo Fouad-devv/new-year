@@ -65,7 +65,6 @@ export default function ShowPage({
   const [dayCounter, setDayCounter] = useState(0)
 
   // Scene 3 visual state
-  const [nameWatermarkOpacity, setNameWatermarkOpacity] = useState(0)
   const textPositionsRef = useRef<Array<{ x: number; y: number }> | null>(null)
 
   // Scene 4 visual state (reduced-motion only year text)
@@ -79,8 +78,9 @@ export default function ShowPage({
   // Scene 6 visual state
   const [snowOverlayOpacity, setSnowOverlayOpacity] = useState(0)
 
-  // Sentinel div at the same position as LoginPage's StarGlow (screen center)
-  const loginStarRef = useRef<HTMLDivElement>(null)
+  // Ref to the transitional star glow div; measured on mount for return-star target
+  const starGlowRef = useRef<HTMLDivElement>(null)
+  const loginStarNDCRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
 
   const rafRef = useRef<number>(0)
   const startOffsetRef = useRef<number>(audioCtx.currentTime)
@@ -121,6 +121,17 @@ export default function ShowPage({
 
   // Mount: start the rAF timeline
   useEffect(() => {
+    // Capture login star screen position for the return-star animation
+    const rect = starGlowRef.current?.getBoundingClientRect()
+    if (rect) {
+      const cx = rect.left + rect.width / 2
+      const cy = rect.top + rect.height / 2
+      loginStarNDCRef.current = {
+        x: (cx / window.innerWidth) * 2 - 1,
+        y: -(( cy / window.innerHeight) * 2 - 1),
+      }
+    }
+
     // Preload Three.js chunks so they're ready by t=4s
     import('../../three/stars').catch(() => {})
     import('../../three/scene').catch(() => {})
@@ -184,10 +195,11 @@ export default function ShowPage({
     let counterRaf = 0
     let cameraRaf = 0
 
-    // Counter: 0 → days driven by audioCtx time so it pauses when tab is hidden
+    // Counter: 0 → days, finishes 1.5s before scene end then holds the final number
+    const countDuration = sceneDurationS - 1.5  // finish at 7.5s, hold for 1.5s
     function animateCounter() {
       const elapsed = audioCtx.currentTime - sceneEntryAudioTime
-      const t = Math.min(elapsed / sceneDurationS, 1)
+      const t = Math.min(elapsed / countDuration, 1)
       setDayCounter(Math.round(t * days))
       if (t < 1) {
         counterRaf = requestAnimationFrame(animateCounter)
@@ -243,7 +255,6 @@ export default function ShowPage({
 
       if (reducedMotion) {
         starFieldRef.current?.formText(positions)
-        setNameWatermarkOpacity(0.15)
         return
       }
 
@@ -261,7 +272,6 @@ export default function ShowPage({
           swirlRaf = requestAnimationFrame(animateSwirl)
         } else if (!disposed) {
           starFieldRef.current?.formText(positions)
-          setNameWatermarkOpacity(0.15)
         }
       }
       swirlRaf = requestAnimationFrame(animateSwirl)
@@ -281,7 +291,6 @@ export default function ShowPage({
     if (currentScene !== 'MIDNIGHT') return
 
     const reducedMotion = reducedMotionRef.current
-    setNameWatermarkOpacity(0)
     setLiveText('Midnight.')
 
     starFieldRef.current?.setTimeSource(() => audioCtx.currentTime)
@@ -348,6 +357,9 @@ export default function ShowPage({
   // Scene 5: The Message (27–38s)
   useEffect(() => {
     if (currentScene !== 'MESSAGE') return
+
+    // Clear the star field (2027 particles) so the message text renders on a clean canvas
+    starFieldRef.current?.reset()
 
     const reducedMotion = reducedMotionRef.current
     setMidnightYearOpacity(0)
@@ -416,7 +428,9 @@ export default function ShowPage({
     if (!reducedMotion) {
       starFieldRef.current?.setTimeSource(() => audioCtx.currentTime)
       starFieldRef.current?.fallAsSnow()
-      starFieldRef.current?.spawnReturnStar()
+      const toNDC = loginStarNDCRef.current
+      const fromNDC = { x: 0, y: 0 }
+      starFieldRef.current?.spawnReturnStar(fromNDC, toNDC)
     }
 
     // Fade login overlay back in over 5s driven by audioCtx time
@@ -465,7 +479,7 @@ export default function ShowPage({
         inset: 0,
         opacity: skipping ? 0 : 1,
         transition: bgTransition,
-        backgroundColor: bgDark ? '#000000' : '#0a1628',
+        backgroundColor: bgDark ? '#0B1033' : '#0a1628',
       }}
     >
       {/* Star field — WebGL canvas, or fallback text if WebGL unavailable */}
@@ -503,8 +517,9 @@ export default function ShowPage({
         aria-hidden="true"
       />
 
-      {/* Star glow that shrinks in scene 1 */}
+      {/* Star glow that shrinks in scene 1; also measured for return-star target */}
       <div
+        ref={starGlowRef}
         className={
           starGlowDismissed
             ? `${styles.starGlowFading} ${styles.starGlowFadingDismissed}`
@@ -532,12 +547,12 @@ export default function ShowPage({
           {dayCounter.toLocaleString()}
         </div>
 
-        {/* Scene 3: name watermark (accessibility fallback + subtle visual) */}
+        {/* Scene 3: name watermark — screen-reader only; visual name is rendered by WebGL particles */}
         <div
           className={styles.nameWatermark}
+          aria-hidden="false"
           style={{
             fontSize: `${nameFontSize}px`,
-            opacity: nameWatermarkOpacity,
             fontFamily: nameFontFamily,
           }}
         >
@@ -574,21 +589,6 @@ export default function ShowPage({
         aria-hidden="true"
       />
 
-      {/* Sentinel div at login-star screen position (screen center, same as StarGlow in LoginPage) */}
-      <div
-        ref={loginStarRef}
-        style={{
-          position: 'fixed',
-          left: '50%',
-          top: '50%',
-          width: 1,
-          height: 1,
-          transform: 'translate(-50%, -50%)',
-          pointerEvents: 'none',
-          visibility: 'hidden',
-        }}
-        aria-hidden="true"
-      />
 
       <ShowControls muted={muted} onMute={handleMute} onSkip={handleSkip} />
       <LiveRegion text={liveText} />

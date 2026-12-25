@@ -58,10 +58,17 @@ export function createSparkles(
     px[i] = src.x
     py[i] = src.y
     pz[i] = src.z
-    vx[i] = (Math.random() - 0.5) * 0.3
-    vy[i] = (Math.random() - 0.5) * 0.3
+    // Radially outward from name center; travel 0.2–0.5 units over lifetime
+    const lt = 0.4 + Math.random() * 0.4
+    lifetime[i] = lt
+    const dx = src.x
+    const dy = src.y
+    const len = Math.sqrt(dx * dx + dy * dy) || 1
+    const travel = 0.2 + Math.random() * 0.3
+    const speed = travel / lt
+    vx[i] = (dx / len) * speed
+    vy[i] = (dy / len) * speed
     age[i] = 0
-    lifetime[i] = 0.4 + Math.random() * 0.4
     colorIdx[i] = Math.floor(Math.random() * 3) as 0 | 1 | 2
   }
 
@@ -127,7 +134,7 @@ export function createSparkles(
       px[i] += vx[i] * dt
       py[i] += vy[i] * dt
 
-      const a = 1 - age[i] / lifetime[i]!
+      const a = age[i] / lifetime[i]!
       alphaArr[i] = Math.max(0, a)
 
       posArr[i * 3] = px[i]!

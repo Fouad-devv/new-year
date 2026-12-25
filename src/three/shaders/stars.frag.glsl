@@ -11,7 +11,7 @@ void main() {
   float alpha = (1.0 - smoothstep(0.2, 0.5, d)) * max(vAlpha, 0.2);
   vec3 baseColor = vColor;
   if (uNameActive) {
-    float t = mod(uGradientTime * 0.4 + (vWorldPos.x + 6.0) / 12.0, 1.0);
+    float t = mod(uGradientTime * 0.3 + (vWorldPos.x + 5.0) / 10.0, 1.0);
     vec3 g0 = vec3(1.0, 0.827, 0.431);   // gold #FFD36E
     vec3 g1 = vec3(1.0, 0.549, 0.380);   // coral #FF8C61
     vec3 g2 = vec3(1.0, 0.310, 0.475);   // magenta #FF4F79

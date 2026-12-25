@@ -1,0 +1,70 @@
+.sceneLayer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  transform-origin: center center;
+}
+
+.loginSnapshot {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(to bottom, #0a1628, #0d2137);
+  transition: opacity 1.5s ease-out;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.starGlowFading {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffd700 0%, rgba(255, 215, 0, 0.4) 50%, transparent 70%);
+  transition: transform 2s ease-in, opacity 2s ease-in;
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 1;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.starGlowFadingDismissed {
+  transform: translate(-50%, -50%) scale(0);
+  opacity: 0;
+}
+
+.sceneText {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: white;
+  font-family: 'Fraunces', serif;
+  text-align: center;
+  transition: opacity 1s ease;
+  white-space: nowrap;
+}
+
+.dayCounter {
+  position: absolute;
+  bottom: 20%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: clamp(32px, 8vw, 72px);
+  color: rgba(255, 215, 0, 0.9);
+  font-family: 'Fraunces', serif;
+  letter-spacing: 0.05em;
+  transition: opacity 1s ease;
+}
+
+.nameWatermark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: white;
+  font-family: 'Fraunces', serif;
+  white-space: nowrap;
+  transition: opacity 2s ease;
+}

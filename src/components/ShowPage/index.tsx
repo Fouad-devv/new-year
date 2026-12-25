@@ -10,6 +10,8 @@ import StarField from '../../three/StarField'
 import type { StarFieldHandle } from '../../three/StarField'
 import type { AuroraHandle } from '../../three/aurora'
 import type { SparklesHandle } from '../../three/sparkles'
+import type { FlowerHandle } from '../../three/flower'
+import type { TreeHandle } from '../../three/tree'
 import styles from './ShowPage.module.css'
 
 // ---------------------------------------------------------------------------
@@ -109,6 +111,10 @@ export default function ShowPage({
 
   // Scene 4 visual state
   const [flowerTextOpacity, setFlowerTextOpacity] = useState(0)
+
+  // Scene 5 visual state
+  const [treeTextOpacity, setTreeTextOpacity] = useState(0)
+  const flowerHandleRef = useRef<FlowerHandle | null>(null)
 
   // Scene 6 visual state (reduced-motion only year text)
   const [midnightYear, setMidnightYear] = useState('')
@@ -480,7 +486,7 @@ export default function ShowPage({
 
     const sceneEntry = audioCtx.currentTime
     const reducedMotion = reducedMotionRef.current
-    let flowerHandle: { tick(e: number): void; dispose(): void } | null = null
+    let flowerHandle: FlowerHandle | null = null
     let flowerRaf = 0
     let disposed = false
     let textShown = false
@@ -532,18 +538,102 @@ export default function ShowPage({
     return () => {
       disposed = true
       cancelAnimationFrame(flowerRaf)
-      flowerHandle?.dispose()
       auroraRef.current?.dispose()
       auroraRef.current = null
       setFlowerTextOpacity(0)
+      // Hand off flower handle to TREE scene; TREE scene disposes it
+      if (flowerHandle) {
+        flowerHandleRef.current = flowerHandle
+      } else {
+        flowerHandleRef.current = null
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
-  // Scene 5: Tree (40–55s) — stub
+  // Scene 5: Tree (40–55s)
   useEffect(() => {
     if (currentScene !== 'TREE') return
-    setLiveText('A tree grows.')
+
+    const sceneEntry       = audioCtx.currentTime
+    const reducedMotion    = reducedMotionRef.current
+    const sceneDurationS   = SCENES.TREE.end - SCENES.TREE.start  // 15s
+
+    setLiveText(
+      isDecember24To26(new Date())
+        ? `Merry Christmas, ${effectiveGuest.displayName}`
+        : 'Your lights are on.',
+    )
+
+    audioEngineRef.current?.transitionTo('jingle', 2000)
+
+    let treeHandle: TreeHandle | null = null
+    let treeRaf    = 0
+    let disposed   = false
+    let treeTextShown = false
+
+    const flowerForSpiral = flowerHandleRef.current
+    if (flowerForSpiral) {
+      flowerForSpiral.startWindSpiral()
+    }
+
+    if (!reducedMotion) {
+      import('../../three/tree').then(({ createTree }) => {
+        if (disposed) return
+        const ctx3d = starFieldRef.current?.getScene()
+        if (!ctx3d) return
+        treeHandle = createTree(
+          ctx3d.scene,
+          ctx3d.camera,
+          effectiveGuest.displayName,
+          effectiveGuest.birthday,
+          () => audioEngineRef.current?.chime(),
+          () => audioEngineRef.current?.boom(),
+        )
+      }).catch(() => {})
+    }
+
+    if (reducedMotion) {
+      setTreeTextOpacity(1)
+      treeTextShown = true
+    }
+
+    function animateTree() {
+      if (disposed) return
+      const sceneElapsed = audioCtx.currentTime - sceneEntry
+      treeHandle?.tick(sceneElapsed)
+
+      // Tick flower spiral for first 4s, then dispose it
+      if (sceneElapsed < 4) {
+        flowerForSpiral?.tick(sceneElapsed)
+      } else if (flowerForSpiral && flowerHandleRef.current === flowerForSpiral) {
+        flowerForSpiral.dispose()
+        flowerHandleRef.current = null
+      }
+
+      // Show tree text at sceneElapsed ≈ 10s
+      if (!treeTextShown && sceneElapsed >= 10) {
+        treeTextShown = true
+        setTreeTextOpacity(1)
+      }
+
+      if (sceneElapsed < sceneDurationS) {
+        treeRaf = requestAnimationFrame(animateTree)
+      }
+    }
+    treeRaf = requestAnimationFrame(animateTree)
+
+    return () => {
+      disposed = true
+      cancelAnimationFrame(treeRaf)
+      treeHandle?.dispose()
+      if (flowerHandleRef.current) {
+        flowerHandleRef.current.dispose()
+        flowerHandleRef.current = null
+      }
+      setTreeTextOpacity(0)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
   // Scene 6: Midnight (55–67s)
@@ -845,6 +935,17 @@ export default function ShowPage({
           aria-hidden="true"
         >
           One petal for every year of you.
+        </div>
+
+        {/* Scene 5: tree text — fades in at sceneElapsed ≈ 10s */}
+        <div
+          className={styles.sceneText}
+          style={{ top: '15%', fontSize: '24px', opacity: treeTextOpacity }}
+          aria-hidden="true"
+        >
+          {isDecember24To26(new Date())
+            ? `Merry Christmas, ${effectiveGuest.displayName}`
+            : 'Your lights are on.'}
         </div>
 
         {/* Scene 3: name watermark — screen-reader only; visual name is rendered by WebGL particles */}

@@ -13,6 +13,7 @@ import * as THREE from 'three'
 
 export interface FlowerHandle {
   tick(sceneElapsed: number): void
+  startWindSpiral(): void
   dispose(): void
 }
 
@@ -150,6 +151,9 @@ export function createFlower(
     mesh: THREE.Mesh
     readonly openAt: number
     readonly openDuration: number
+    readonly initX: number
+    readonly initY: number
+    readonly angle: number
   }
 
   const petalShape = createTeardropShape(0.12, 0.3)
@@ -194,6 +198,9 @@ export function createFlower(
       mesh: pMesh,
       openAt: 5 + i * (10 / petalCount),
       openDuration: 0.5,
+      initX: FLOWER_CENTER.x + Math.cos(angle) * radius,
+      initY: FLOWER_CENTER.y + Math.sin(angle) * radius,
+      angle,
     })
   }
 
@@ -236,6 +243,10 @@ export function createFlower(
   let stemStarted   = false
   let leavesStarted = false
   let pollenStarted = false
+
+  // Wind spiral state (driven by TREE scene)
+  let windSpiralActive  = false
+  let windSpiralElapsed = 0
 
   // ── tick ──────────────────────────────────────────────────────────────────
   function tick(sceneElapsed: number): void {
@@ -324,6 +335,31 @@ export function createFlower(
       }
     }
 
+    // Wind spiral (triggered by TREE scene; sceneElapsed here is TREE's elapsed 0–4s)
+    if (windSpiralActive) {
+      windSpiralElapsed = sceneElapsed
+      const SPIRAL_RADIUS = 1.5
+      const t = Math.min(windSpiralElapsed / 3, 1)
+
+      for (let j = 0; j < petalCount; j++) {
+        const entry = petalEntries[j] as PetalEntry
+        if (!entry.mesh.visible) continue
+
+        if (windSpiralElapsed < 3) {
+          entry.mesh.position.x =
+            entry.initX + (Math.cos(entry.angle + t * 1.2) * SPIRAL_RADIUS - entry.initX) * t
+          entry.mesh.position.y = entry.initY + 2 * t
+          entry.mesh.position.z = Math.sin(entry.angle + t * 1.2) * SPIRAL_RADIUS * t
+        } else if (windSpiralElapsed < 4) {
+          const fadeT = windSpiralElapsed - 3
+          ;(petalMaterials[j] as THREE.MeshStandardMaterial).opacity =
+            Math.max(0, 0.85 * (1 - fadeT))
+        } else {
+          entry.mesh.visible = false
+        }
+      }
+    }
+
     // Camera orbit: gentle slow rotation from sceneElapsed=5s
     if (sceneElapsed >= 5) {
       const targetX = Math.sin(sceneElapsed * 0.3) * 0.5
@@ -332,6 +368,12 @@ export function createFlower(
       camera.position.z += (targetZ - camera.position.z) * 0.02
       camera.lookAt(0, 0, 0)
     }
+  }
+
+  // ── startWindSpiral ───────────────────────────────────────────────────────
+  function startWindSpiral(): void {
+    windSpiralActive  = true
+    windSpiralElapsed = 0
   }
 
   // ── dispose ───────────────────────────────────────────────────────────────
@@ -366,5 +408,5 @@ export function createFlower(
     pollenMat.dispose()
   }
 
-  return { tick, dispose }
+  return { tick, startWindSpiral, dispose }
 }

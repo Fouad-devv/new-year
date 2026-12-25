@@ -12,6 +12,7 @@ import type { AuroraHandle } from '../../three/aurora'
 import type { SparklesHandle } from '../../three/sparkles'
 import type { FlowerHandle } from '../../three/flower'
 import type { TreeHandle } from '../../three/tree'
+import type { FireworksHandle } from '../../three/fireworks'
 import styles from './ShowPage.module.css'
 
 // ---------------------------------------------------------------------------
@@ -119,6 +120,8 @@ export default function ShowPage({
   // Scene 6 visual state (reduced-motion only year text)
   const [midnightYear, setMidnightYear] = useState('')
   const [midnightYearOpacity, setMidnightYearOpacity] = useState(0)
+  const [countdownNum, setCountdownNum] = useState('')
+  const [countdownOpacity, setCountdownOpacity] = useState(0)
 
   // Scene 7 visual state
   const [messageLines, setMessageLines] = useState<string[]>([])
@@ -643,64 +646,157 @@ export default function ShowPage({
     const reducedMotion = reducedMotionRef.current
     setLiveText('Midnight.')
 
+    // Keep particle time source in sync
     starFieldRef.current?.setTimeSource(() => audioCtx.currentTime)
 
-    if (reducedMotion) {
+    // Audio: begin Auld Lang Syne crossfade immediately
+    audioEngineRef.current?.transitionTo('auld', 2000)
+
+    const sceneEntry      = audioCtx.currentTime
+    const sceneDurationS  = SCENES.MIDNIGHT.end - SCENES.MIDNIGHT.start  // 12s
+    let disposed          = false
+    let midRaf            = 0
+    const bellsFired      = [false, false, false, false, false]
+    let midnightFired     = false
+    let muteFired         = false
+    let lastTickTime      = sceneEntry
+    let lastFwSpawn       = -1
+    let fireworksHandle: FireworksHandle | null = null
+
+    // Camera for y-rise
+    const ctx3d = starFieldRef.current?.getScene()
+    const camera = ctx3d?.camera ?? null
+
+    // Pending timeouts to clear on cleanup
+    const pendingTimeouts: ReturnType<typeof setTimeout>[] = []
+
+    // --- Form "2026" immediately ---
+    if (!reducedMotion) {
+      void (async () => {
+        const positions = await textToStarPositions(
+          '2026', FONT_PRIMARY, window.innerWidth, window.innerHeight, undefined,
+          starFieldRef.current?.getCameraZ() ?? 8,
+        )
+        if (!disposed) starFieldRef.current?.formText(positions)
+      })()
+    } else {
       setMidnightYear('2026')
       setMidnightYearOpacity(1)
-    } else {
-      void starFieldRef.current?.formNumber('2026')
     }
 
-    const sceneEntry = audioCtx.currentTime
-    const sceneDurationS = SCENES.MIDNIGHT.end - SCENES.MIDNIGHT.start  // 12s
-    let midnightFired = false
-    let midRaf = 0
+    // --- Load fireworks engine ---
+    if (!reducedMotion && ctx3d) {
+      const capturedCtx = ctx3d
+      import('../../three/fireworks').then(({ createFireworks }) => {
+        if (disposed) return
+        fireworksHandle = createFireworks(capturedCtx.scene)
+      }).catch(() => { /* fireworks non-critical */ })
+    }
 
-    function checkMidnight() {
-      const elapsed = audioCtx.currentTime - sceneEntry
+    const bellTimes     = [4, 5, 6, 7, 8] as const
+    const countdownNums = ['5', '4', '3', '2', '1'] as const
+    const fireworkTypes = ['round', 'willow', 'ring', 'crackle', 'heart'] as const
 
-      if (!midnightFired && elapsed >= 5) {
-        midnightFired = true
+    function checkScene() {
+      if (disposed) return
+      const now     = audioCtx.currentTime
+      const dt      = now - lastTickTime
+      lastTickTime  = now
+      const elapsed = now - sceneEntry
 
-        if (reducedMotion) {
-          setMidnightYearOpacity(0)
-          setTimeout(() => {
-            setMidnightYear('2027')
-            setMidnightYearOpacity(1)
-          }, 500)
-        } else {
-          void starFieldRef.current?.formNumber('2027')
+      // Camera rise: y 0 → 3 over first 3s, look slightly downward
+      if (camera && elapsed <= 3) {
+        const tCam  = Math.min(elapsed / 3, 1)
+        const eased = tCam * tCam * (3 - 2 * tCam)   // smoothstep
+        camera.position.y = eased * 3
+        camera.lookAt(0, -1, 0)
+      }
 
-          // Spawn 4 fireworks throttled: 2 now, 2 after 350ms
-          const rndColor = () => COLORS.fireworks[Math.floor(Math.random() * COLORS.fireworks.length)]!
-          const rndXY = (): [number, number] => [
-            (Math.random() * 2 - 1) * 2,
-            (Math.random() * 2 - 1) * 1.5,
-          ]
-          const [x1, y1] = rndXY()
-          const [x2, y2] = rndXY()
-          starFieldRef.current?.spawnFirework(x1, y1, 0, rndColor())
-          starFieldRef.current?.spawnFirework(x2, y2, 0, rndColor())
-          setTimeout(() => {
-            const [x3, y3] = rndXY()
-            const [x4, y4] = rndXY()
-            starFieldRef.current?.spawnFirework(x3, y3, 0, rndColor())
-            starFieldRef.current?.spawnFirework(x4, y4, 0, rndColor())
-          }, 350)
+      // Bell strikes + HTML countdown at elapsed 4–8
+      for (let i = 0; i < 5; i++) {
+        if (!bellsFired[i] && elapsed >= bellTimes[i]) {
+          bellsFired[i] = true
+          audioEngineRef.current?.bellStrike()
+          setCountdownOpacity(0)
+          const timeout = setTimeout(() => {
+            if (!disposed) {
+              setCountdownNum(countdownNums[i])
+              setCountdownOpacity(1)
+            }
+          }, 150)
+          pendingTimeouts.push(timeout)
         }
+      }
 
+      // Silence at elapsed 8.5
+      if (!muteFired && elapsed >= 8.5) {
+        muteFired = true
+        audioEngineRef.current?.setMute(true)
+      }
+
+      // "2027" burst at elapsed 9
+      if (!midnightFired && elapsed >= 9) {
+        midnightFired = true
+        audioEngineRef.current?.setMute(false)
         audioEngineRef.current?.midnight()
+        setCountdownNum('')
+        setCountdownOpacity(0)
+        setMidnightYear('2027')
+        setMidnightYearOpacity(1)
         setLiveText('2027. Happy New Year.')
+
+        if (!reducedMotion) {
+          void (async () => {
+            const positions = await textToStarPositions(
+              '2027', FONT_PRIMARY, window.innerWidth, window.innerHeight, undefined,
+              starFieldRef.current?.getCameraZ() ?? 8,
+            )
+            if (!disposed) starFieldRef.current?.formText(positions)
+          })()
+        }
+      }
+
+      // Fireworks: 3–4 per second from elapsed 9–12
+      if (!reducedMotion && fireworksHandle !== null && elapsed >= 9) {
+        const fwInterval = Math.floor((elapsed - 9) * 3.5)
+        if (fwInterval > lastFwSpawn) {
+          lastFwSpawn = fwInterval
+          const x        = (Math.random() * 2 - 1) * 2.5
+          const y        = (Math.random() * 2 - 1) * 1.5
+          const colorHex = COLORS.fireworks[Math.floor(Math.random() * COLORS.fireworks.length)]!
+          const type     = fireworkTypes[Math.floor(Math.random() * fireworkTypes.length)]
+          const fw       = fireworksHandle
+          switch (type) {
+            case 'round':   fw.spawnRoundShell(x, y, 0, colorHex);  break
+            case 'willow':  fw.spawnGoldenWillow(x, y, 0);           break
+            case 'ring':    fw.spawnRing(x, y, 0, colorHex);         break
+            case 'crackle': fw.spawnGlitterCrackle(x, y, 0);         break
+            case 'heart':   fw.spawnHeart(x, y, 0, colorHex);        break
+          }
+        }
+        fireworksHandle.tick(dt)
       }
 
       if (elapsed < sceneDurationS) {
-        midRaf = requestAnimationFrame(checkMidnight)
+        midRaf = requestAnimationFrame(checkScene)
       }
     }
-    midRaf = requestAnimationFrame(checkMidnight)
+    midRaf = requestAnimationFrame(checkScene)
 
-    return () => { cancelAnimationFrame(midRaf) }
+    return () => {
+      disposed = true
+      cancelAnimationFrame(midRaf)
+      for (const t of pendingTimeouts) clearTimeout(t)
+      fireworksHandle?.dispose()
+      fireworksHandle = null
+      setCountdownNum('')
+      setCountdownOpacity(0)
+      // Reset camera position for subsequent scenes
+      if (camera) {
+        camera.position.y = 0
+        camera.lookAt(0, 0, 0)
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
@@ -958,6 +1054,15 @@ export default function ShowPage({
           }}
         >
           {effectiveGuest.displayName}
+        </div>
+
+        {/* Scene 6: countdown numbers */}
+        <div
+          className={styles.countdownNum}
+          style={{ opacity: countdownOpacity }}
+          aria-live="assertive"
+        >
+          {countdownNum}
         </div>
 
         {/* Scene 6: year text (reduced-motion only) */}

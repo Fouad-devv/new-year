@@ -70,6 +70,20 @@
   overflow: hidden;
 }
 
+.countdownNum {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: 'Fraunces', serif;
+  font-size: 96px;
+  color: #FFD36E;
+  transition: opacity 0.3s;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 11;
+}
+
 .midnightYear {
   position: absolute;
   top: 50%;

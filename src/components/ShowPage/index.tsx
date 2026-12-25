@@ -3,6 +3,8 @@ import { SCENES } from '../../config'
 import type { DecryptedGuest, SceneName } from '../../types'
 import { LiveRegion } from './LiveRegion'
 import { ShowControls } from './ShowControls'
+import StarField from '../../three/StarField'
+import type { StarFieldHandle } from '../../three/StarField'
 
 function getSceneForElapsed(elapsed: number): SceneName {
   if (elapsed < SCENES.YOUR_DAYS.start) return 'LIGHTS_OUT'
@@ -31,9 +33,11 @@ export default function ShowPage({
   const startOffsetRef = useRef<number>(audioCtx.currentTime)
   const enteredScenesRef = useRef<Set<SceneName>>(new Set())
   const contentRef = useRef<HTMLDivElement>(null)
+  const starFieldRef = useRef<StarFieldHandle>(null)
 
-  // Suppress unused warning — contentRef is intentionally available for child tasks
+  // Suppress unused warning — refs are intentionally available for child tasks
   void contentRef
+  void starFieldRef
 
   function startLoop() {
     function tick() {
@@ -141,6 +145,8 @@ export default function ShowPage({
         transition: 'opacity 0.5s',
       }}
     >
+      {/* Star field — Task 8 */}
+      <StarField ref={starFieldRef} />
       {/* Scene content area — Tasks 8+ fill this */}
       <div
         ref={contentRef}

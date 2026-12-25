@@ -1,0 +1,110 @@
+import { forwardRef, useEffect, useRef, useImperativeHandle } from 'react'
+import type { StarFieldHandle } from './stars'
+
+export type { StarFieldHandle }
+
+const StarField = forwardRef<StarFieldHandle, { className?: string }>(
+  function StarField(_props, ref) {
+    const canvasRef = useRef<HTMLCanvasElement>(null)
+    const handleRef = useRef<StarFieldHandle | null>(null)
+
+    useEffect(() => {
+      let disposed = false
+      let animFrameId: number
+      let cleanupFn: (() => void) | undefined
+
+      async function init() {
+        if (!canvasRef.current) return undefined
+
+        // WebGL support check
+        const test = document.createElement('canvas')
+        const hasWebGL = !!(test.getContext('webgl2') || test.getContext('webgl'))
+        if (!hasWebGL) return undefined
+
+        const { createScene } = await import('./scene')
+        const { createStars } = await import('./stars')
+        if (disposed || !canvasRef.current) return undefined
+
+        const { renderer, scene, camera, dispose: disposeScene } = createScene(canvasRef.current)
+        const starHandle = createStars(scene)
+        handleRef.current = starHandle
+
+        let lastTime = 0
+        function loop(time: number) {
+          animFrameId = requestAnimationFrame(loop)
+          const delta = time - lastTime
+          lastTime = time
+          starHandle.tick(time * 0.001, delta * 0.001)
+          renderer.render(scene, camera)
+        }
+        animFrameId = requestAnimationFrame(loop)
+
+        return () => {
+          cancelAnimationFrame(animFrameId)
+          disposeScene()
+        }
+      }
+
+      init().then((c) => {
+        if (c) cleanupFn = c
+      })
+
+      return () => {
+        disposed = true
+        cleanupFn?.()
+      }
+    }, [])
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        igniteStars(count: number, durationSeconds: number) {
+          handleRef.current?.igniteStars(count, durationSeconds)
+        },
+        swirl(progress: number) {
+          handleRef.current?.swirl(progress)
+        },
+        formText(positions: Array<{ x: number; y: number }>) {
+          handleRef.current?.formText(positions)
+        },
+        formNumber(text: string, viewportWidth: number, viewportHeight: number): Promise<void> {
+          return handleRef.current?.formNumber(text, viewportWidth, viewportHeight) ?? Promise.resolve()
+        },
+        fallAsSnow() {
+          handleRef.current?.fallAsSnow()
+        },
+        reset() {
+          handleRef.current?.reset()
+        },
+        setStarCount(n: number) {
+          handleRef.current?.setStarCount(n)
+        },
+        tick(t: number, d: number) {
+          handleRef.current?.tick(t, d)
+        },
+        get onStarIgnited(): (() => void) | null {
+          return handleRef.current?.onStarIgnited ?? null
+        },
+        set onStarIgnited(v: (() => void) | null) {
+          if (handleRef.current) handleRef.current.onStarIgnited = v
+        },
+      }),
+      [],
+    )
+
+    return (
+      <canvas
+        ref={canvasRef}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none',
+        }}
+      />
+    )
+  },
+)
+
+export default StarField

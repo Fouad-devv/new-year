@@ -1,0 +1,22 @@
+attribute float aSize;
+attribute vec3 aColor;
+attribute vec3 aTarget;
+attribute float aProgress;
+uniform float uTime;
+varying vec3 vColor;
+varying float vAlpha;
+
+void main() {
+  // Mix current position toward target based on aProgress
+  vec3 pos = mix(position, aTarget, aProgress);
+
+  // Gentle shimmer when fully formed (aProgress near 1.0)
+  float shimmer = aProgress * sin(uTime * 1.5 + position.z * 7.0) * 0.015;
+  pos.xy += shimmer;
+
+  vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+  gl_Position = projectionMatrix * mvPos;
+  gl_PointSize = max(aSize * (280.0 / -mvPos.z), 1.0);
+  vColor = aColor;
+  vAlpha = aProgress;
+}

@@ -1,9 +1,21 @@
-import { Jimp } from 'jimp'
+import { Jimp, HorizontalAlign, VerticalAlign, loadFont } from 'jimp'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const OUTPUT = path.join(__dirname, '..', 'public', 'og-image.jpg')
+const FONT_PATH = path.join(
+  __dirname,
+  '..',
+  'node_modules',
+  '@jimp',
+  'plugin-print',
+  'dist',
+  'fonts',
+  'open-sans',
+  'open-sans-64-white',
+  'open-sans-64-white.fnt',
+)
 
 const WIDTH = 1200
 const HEIGHT = 630
@@ -39,6 +51,21 @@ for (let i = 0; i < 200; i++) {
     }
   }
 }
+
+// Print tagline centered on the image
+const font = await loadFont(FONT_PATH)
+img.print({
+  font,
+  x: 0,
+  y: 0,
+  text: {
+    text: 'Someone left you a sky.',
+    alignmentX: HorizontalAlign.CENTER,
+    alignmentY: VerticalAlign.MIDDLE,
+  },
+  maxWidth: WIDTH,
+  maxHeight: HEIGHT,
+})
 
 await img.write(OUTPUT as `${string}.jpg`)
 console.log('OG image written to', OUTPUT)

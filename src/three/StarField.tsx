@@ -67,8 +67,8 @@ const StarField = forwardRef<StarFieldHandle, { className?: string }>(
         formText(positions: Array<{ x: number; y: number }>) {
           handleRef.current?.formText(positions)
         },
-        formNumber(text: string, viewportWidth: number, viewportHeight: number): Promise<void> {
-          return handleRef.current?.formNumber(text, viewportWidth, viewportHeight) ?? Promise.resolve()
+        formNumber(text: string): Promise<void> {
+          return handleRef.current?.formNumber(text) ?? Promise.resolve()
         },
         fallAsSnow() {
           handleRef.current?.fallAsSnow()
@@ -84,6 +84,12 @@ const StarField = forwardRef<StarFieldHandle, { className?: string }>(
         },
         tick(t: number, d: number) {
           handleRef.current?.tick(t, d)
+        },
+        spawnFirework(x: number, y: number, z: number, color: string, particleCount?: number) {
+          handleRef.current?.spawnFirework(x, y, z, color, particleCount)
+        },
+        spawnReturnStar() {
+          handleRef.current?.spawnReturnStar()
         },
         get onStarIgnited(): (() => void) | null {
           return handleRef.current?.onStarIgnited ?? null

@@ -1,4 +1,4 @@
-import { daysAlive, daysUntilBirthday, isValidDate, isLeapYear } from './dates'
+import { daysAlive, daysUntilBirthday, isValidDate, isLeapYear, isTodayBirthday, isDecember24To26 } from './dates'
 
 it('counts days alive correctly', () => {
   // 2003-04-18 to 2026-12-25 = 8652 days (verified via calculation)
@@ -30,4 +30,32 @@ it('daysUntilBirthday handles Feb 29 person in non-leap year', () => {
   const d = daysUntilBirthday('2000-02-29', new Date('2026-12-25T00:00:00Z'))
   expect(d).toBeGreaterThan(0)
   expect(d).toBeLessThan(365)
+})
+
+it('isTodayBirthday: match', () => {
+  expect(isTodayBirthday('2000-12-25', new Date('2026-12-25T00:00:00Z'))).toBe(true)
+})
+
+it('isTodayBirthday: no match', () => {
+  expect(isTodayBirthday('2000-12-26', new Date('2026-12-25T00:00:00Z'))).toBe(false)
+})
+
+it('isTodayBirthday: Feb 29 person on Feb 28 non-leap year is not birthday', () => {
+  expect(isTodayBirthday('2000-02-29', new Date('2027-02-28T00:00:00Z'))).toBe(false)
+})
+
+it('isDecember24To26: Dec 24', () => {
+  expect(isDecember24To26(new Date('2026-12-24T00:00:00Z'))).toBe(true)
+})
+
+it('isDecember24To26: Dec 25', () => {
+  expect(isDecember24To26(new Date('2026-12-25T00:00:00Z'))).toBe(true)
+})
+
+it('isDecember24To26: Dec 26', () => {
+  expect(isDecember24To26(new Date('2026-12-26T00:00:00Z'))).toBe(true)
+})
+
+it('isDecember24To26: Dec 27 is false', () => {
+  expect(isDecember24To26(new Date('2026-12-27T00:00:00Z'))).toBe(false)
 })

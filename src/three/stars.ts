@@ -7,12 +7,14 @@ export interface StarFieldHandle {
   igniteStars(count: number, durationSeconds: number): void
   swirl(progress: number): void
   formText(positions: Array<{ x: number; y: number }>): void
-  formNumber(text: string, viewportWidth: number, viewportHeight: number): Promise<void>
+  formNumber(text: string): Promise<void>
   fallAsSnow(): void
   reset(): void
   setStarCount(n: number): void
   setCameraZ(z: number): void
   tick(time: number, delta: number): void
+  spawnFirework(x: number, y: number, z: number, color: string, particleCount?: number): void
+  spawnReturnStar(): void
   onStarIgnited: (() => void) | null
 }
 
@@ -204,16 +206,12 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     }
   }
 
-  async function formNumber(
-    text: string,
-    viewportWidth: number,
-    viewportHeight: number,
-  ): Promise<void> {
+  async function formNumber(text: string): Promise<void> {
     const positions2d = await textToStarPositions(
       text,
       'Fraunces, Amiri, sans-serif',
-      viewportWidth,
-      viewportHeight,
+      window.innerWidth,
+      window.innerHeight,
       activeCount,
     )
     formText(positions2d)
@@ -352,6 +350,166 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     }
   }
 
+  // Inline shaders for firework Points (separate from main star shader so opacity is independent)
+  const FW_VERT = `
+    attribute float aSize;
+    attribute vec3 aColor;
+    attribute vec3 aTarget;
+    attribute float aProgress;
+    uniform float uGlobalAlpha;
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      vec3 pos = mix(position, aTarget, aProgress);
+      vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+      gl_Position = projectionMatrix * mvPos;
+      gl_PointSize = max(aSize * (280.0 / -mvPos.z), 1.0);
+      vColor = aColor;
+      vAlpha = uGlobalAlpha;
+    }
+  `
+  const FW_FRAG = `
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      float d = length(gl_PointCoord - vec2(0.5));
+      if (d > 0.5) discard;
+      float alpha = (1.0 - smoothstep(0.2, 0.5, d)) * vAlpha;
+      gl_FragColor = vec4(vColor, alpha);
+    }
+  `
+
+  function spawnFirework(x: number, y: number, z: number, color: string, particleCount = 60): void {
+    const col = new THREE.Color(color)
+    const count = particleCount
+
+    const fwPos = new Float32Array(count * 3)
+    const fwTarget = new Float32Array(count * 3)
+    const fwColors = new Float32Array(count * 3)
+    const fwSizes = new Float32Array(count)
+    const fwProgArr = new Float32Array(count)
+
+    for (let i = 0; i < count; i++) {
+      fwPos[i * 3] = x
+      fwPos[i * 3 + 1] = y
+      fwPos[i * 3 + 2] = z
+
+      const theta = Math.random() * Math.PI * 2
+      const phi = Math.acos(2 * Math.random() - 1)
+      const r = 2.0
+      fwTarget[i * 3] = x + r * Math.sin(phi) * Math.cos(theta)
+      fwTarget[i * 3 + 1] = y + r * Math.sin(phi) * Math.sin(theta)
+      fwTarget[i * 3 + 2] = z + r * Math.cos(phi)
+
+      fwColors[i * 3] = col.r
+      fwColors[i * 3 + 1] = col.g
+      fwColors[i * 3 + 2] = col.b
+      fwSizes[i] = 2.5
+    }
+
+    const fwGeo = new THREE.BufferGeometry()
+    const fwPosAttr = new THREE.BufferAttribute(fwPos, 3)
+    fwPosAttr.setUsage(THREE.DynamicDrawUsage)
+    fwGeo.setAttribute('position', fwPosAttr)
+    fwGeo.setAttribute('aTarget', new THREE.BufferAttribute(fwTarget, 3))
+    fwGeo.setAttribute('aSize', new THREE.BufferAttribute(fwSizes, 1))
+    fwGeo.setAttribute('aColor', new THREE.BufferAttribute(fwColors, 3))
+    const fwProgAttr = new THREE.BufferAttribute(fwProgArr, 1)
+    fwProgAttr.setUsage(THREE.DynamicDrawUsage)
+    fwGeo.setAttribute('aProgress', fwProgAttr)
+
+    const fwMat = new THREE.ShaderMaterial({
+      vertexShader: FW_VERT,
+      fragmentShader: FW_FRAG,
+      uniforms: { uGlobalAlpha: { value: 0.0 } },
+      transparent: true,
+      depthWrite: false,
+    })
+
+    const fwPoints = new THREE.Points(fwGeo, fwMat)
+    scene.add(fwPoints)
+
+    const expandDuration = 1.5
+    const fadeDuration = 0.5
+    const totalDuration = expandDuration + fadeDuration
+    const startMs = performance.now()
+
+    function animateFw() {
+      const elapsed = (performance.now() - startMs) / 1000
+      if (elapsed >= totalDuration) {
+        scene.remove(fwPoints)
+        fwGeo.dispose()
+        fwMat.dispose()
+        return
+      }
+      if (elapsed < expandDuration) {
+        const rawT = elapsed / expandDuration
+        // cubic ease-out: 1 - (1-t)^3
+        const eased = 1 - Math.pow(1 - rawT, 3)
+        for (let i = 0; i < count; i++) fwProgArr[i] = eased
+        fwProgAttr.needsUpdate = true
+        fwMat.uniforms.uGlobalAlpha.value = 1.0
+      } else {
+        // fully expanded, fade out
+        for (let i = 0; i < count; i++) fwProgArr[i] = 1.0
+        fwProgAttr.needsUpdate = true
+        fwMat.uniforms.uGlobalAlpha.value = 1.0 - (elapsed - expandDuration) / fadeDuration
+      }
+      requestAnimationFrame(animateFw)
+    }
+    requestAnimationFrame(animateFw)
+  }
+
+  function spawnReturnStar(): void {
+    // After fallAsSnow, positions[0..2] holds star 0's last blended position (progress reset to 0)
+    const sx = positions[0] ?? 0
+    const sy = positions[1] ?? 0
+    const sz = positions[2] ?? 0
+
+    // Target: toward camera center (login star is always at screen center = world origin at z=3)
+    const tx = 0, ty = 0, tz = 3
+
+    const rsPos = new Float32Array([sx, sy, sz])
+    const rsTarget = new Float32Array([tx, ty, tz])
+    const rsGeo = new THREE.BufferGeometry()
+    const rsPosAttr = new THREE.BufferAttribute(rsPos, 3)
+    rsPosAttr.setUsage(THREE.DynamicDrawUsage)
+    rsGeo.setAttribute('position', rsPosAttr)
+    rsGeo.setAttribute('aTarget', new THREE.BufferAttribute(rsTarget, 3))
+    rsGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array([5.0]), 1))
+    const col = new THREE.Color('#ffd700')
+    rsGeo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array([col.r, col.g, col.b]), 3))
+    const rsProg = new Float32Array([0])
+    const rsProgAttr = new THREE.BufferAttribute(rsProg, 1)
+    rsProgAttr.setUsage(THREE.DynamicDrawUsage)
+    rsGeo.setAttribute('aProgress', rsProgAttr)
+
+    const rsMat = new THREE.ShaderMaterial({
+      vertexShader: vertShader,
+      fragmentShader: fragShader,
+      uniforms: { uTime: { value: 0 } },
+      transparent: true,
+      depthWrite: false,
+    })
+
+    const rsPoints = new THREE.Points(rsGeo, rsMat)
+    scene.add(rsPoints)
+
+    const duration = 5.0
+    const startMs = performance.now()
+
+    function animateReturn() {
+      const elapsed = (performance.now() - startMs) / 1000
+      const t = Math.min(elapsed / duration, 1)
+      // cubic ease-out
+      rsProg[0] = 1 - Math.pow(1 - t, 3)
+      rsProgAttr.needsUpdate = true
+      rsMat.uniforms.uTime.value = elapsed
+      if (t < 1) requestAnimationFrame(animateReturn)
+    }
+    requestAnimationFrame(animateReturn)
+  }
+
   const handle: StarFieldHandle = {
     igniteStars,
     swirl,
@@ -362,6 +520,8 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     setStarCount,
     setCameraZ(z: number) { camera.position.z = z },
     tick,
+    spawnFirework,
+    spawnReturnStar,
     get onStarIgnited() {
       return handle_onStarIgnited
     },

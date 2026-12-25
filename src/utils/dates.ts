@@ -16,6 +16,19 @@ export function daysAlive(birthday: string, today: Date): number {
   return Math.floor((todayUTC.getTime() - birthdayUTC.getTime()) / 86400000)
 }
 
+export function isTodayBirthday(birthday: string, today: Date): boolean {
+  const parts = birthday.split('-')
+  const month = parseInt(parts[1]!, 10)
+  const day = parseInt(parts[2]!, 10)
+  return today.getUTCMonth() + 1 === month && today.getUTCDate() === day
+}
+
+export function isDecember24To26(today: Date): boolean {
+  const month = today.getUTCMonth() + 1
+  const day = today.getUTCDate()
+  return month === 12 && day >= 24 && day <= 26
+}
+
 export function daysUntilBirthday(birthday: string, today: Date): number {
   const parts = birthday.split('-')
   const month = parseInt(parts[1]!, 10)

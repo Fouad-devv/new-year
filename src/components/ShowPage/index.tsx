@@ -1,13 +1,33 @@
 import { useEffect, useRef, useState } from 'react'
-import { SCENES, FONT_PRIMARY, FONT_FALLBACK, COPY } from '../../config'
+import { SCENES, FONT_PRIMARY, FONT_FALLBACK, COPY, COLORS } from '../../config'
 import type { AudioEngineInterface, DecryptedGuest, SceneName } from '../../types'
-import { daysAlive } from '../../utils/dates'
+import { daysAlive, isTodayBirthday, isDecember24To26, daysUntilBirthday } from '../../utils/dates'
 import { textToStarPositions } from '../../three/textToStars'
 import { LiveRegion } from './LiveRegion'
 import { ShowControls } from './ShowControls'
 import StarField from '../../three/StarField'
 import type { StarFieldHandle } from '../../three/StarField'
 import styles from './ShowPage.module.css'
+
+function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
+  const lines: string[] = []
+  const isBirthday = isTodayBirthday(guest.birthday, today)
+  const isChristmasPeriod = isDecember24To26(today)
+  const daysUntil = daysUntilBirthday(guest.birthday, today)
+  const age2027 = 2027 - parseInt(guest.birthday.slice(0, 4), 10)
+  const greeting = isChristmasPeriod
+    ? `Merry Christmas and Happy New Year, ${guest.displayName}.`
+    : `Happy New Year, ${guest.displayName}.`
+  lines.push(greeting)
+  lines.push(...guest.message.split('\n'))
+  if (isBirthday) {
+    lines.push('And happy birthday. This one is your day.')
+  } else {
+    lines.push(`In 2027 you turn ${age2027}. ${daysUntil} days until your birthday.`)
+  }
+  lines.push(`\u2014 Fouad`)
+  return lines
+}
 
 function getSceneForElapsed(elapsed: number): SceneName {
   if (elapsed < SCENES.YOUR_DAYS.start) return 'LIGHTS_OUT'
@@ -44,6 +64,20 @@ export default function ShowPage({
   // Scene 3 visual state
   const [nameWatermarkOpacity, setNameWatermarkOpacity] = useState(0)
   const textPositionsRef = useRef<Array<{ x: number; y: number }> | null>(null)
+
+  // Scene 4 visual state (reduced-motion only year text)
+  const [midnightYear, setMidnightYear] = useState('')
+  const [midnightYearOpacity, setMidnightYearOpacity] = useState(0)
+
+  // Scene 5 visual state
+  const [messageLines, setMessageLines] = useState<string[]>([])
+  const [visibleLineCount, setVisibleLineCount] = useState(0)
+
+  // Scene 6 visual state
+  const [snowOverlayOpacity, setSnowOverlayOpacity] = useState(0)
+
+  // Sentinel div at the same position as LoginPage's StarGlow (screen center)
+  const loginStarRef = useRef<HTMLDivElement>(null)
 
   const rafRef = useRef<number>(0)
   const startOffsetRef = useRef<number>(audioCtx.currentTime)
@@ -232,17 +266,163 @@ export default function ShowPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
-  // Later scenes — Tasks 10+ add effects here
+  // Scene 4: Midnight (20–27s)
   useEffect(() => {
-    if (currentScene === 'MIDNIGHT') setLiveText('Midnight.')
+    if (currentScene !== 'MIDNIGHT') return
+
+    const reducedMotion = reducedMotionRef.current
+    setNameWatermarkOpacity(0)
+    setLiveText('Midnight.')
+
+    if (reducedMotion) {
+      setMidnightYear('2026')
+      setMidnightYearOpacity(1)
+    } else {
+      void starFieldRef.current?.formNumber('2026')
+    }
+
+    const sceneEntry = audioCtx.currentTime
+    const sceneDurationS = SCENES.MIDNIGHT.end - SCENES.MIDNIGHT.start
+    let midnightFired = false
+    let midRaf = 0
+
+    function checkMidnight() {
+      const elapsed = audioCtx.currentTime - sceneEntry
+
+      if (!midnightFired && elapsed >= 5) {
+        midnightFired = true
+
+        if (reducedMotion) {
+          setMidnightYearOpacity(0)
+          setTimeout(() => {
+            setMidnightYear('2027')
+            setMidnightYearOpacity(1)
+          }, 500)
+        } else {
+          void starFieldRef.current?.formNumber('2027')
+
+          // Spawn 4 fireworks throttled: 2 now, 2 after 350ms
+          const rndColor = () => COLORS.fireworks[Math.floor(Math.random() * COLORS.fireworks.length)]!
+          const rndXY = (): [number, number] => [
+            (Math.random() * 2 - 1) * 2,
+            (Math.random() * 2 - 1) * 1.5,
+          ]
+          const [x1, y1] = rndXY()
+          const [x2, y2] = rndXY()
+          starFieldRef.current?.spawnFirework(x1, y1, 0, rndColor())
+          starFieldRef.current?.spawnFirework(x2, y2, 0, rndColor())
+          setTimeout(() => {
+            const [x3, y3] = rndXY()
+            const [x4, y4] = rndXY()
+            starFieldRef.current?.spawnFirework(x3, y3, 0, rndColor())
+            starFieldRef.current?.spawnFirework(x4, y4, 0, rndColor())
+          }, 350)
+        }
+
+        audioEngineRef.current?.midnight()
+        setLiveText('2027. Happy New Year.')
+      }
+
+      if (elapsed < sceneDurationS) {
+        midRaf = requestAnimationFrame(checkMidnight)
+      }
+    }
+    midRaf = requestAnimationFrame(checkMidnight)
+
+    return () => { cancelAnimationFrame(midRaf) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
+  // Scene 5: The Message (27–38s)
   useEffect(() => {
-    if (currentScene === 'MESSAGE') setLiveText('A message for you.')
+    if (currentScene !== 'MESSAGE') return
+
+    const reducedMotion = reducedMotionRef.current
+    setMidnightYearOpacity(0)
+
+    const today = new Date()
+    const lines = buildMessageLines(guest, today)
+    setMessageLines(lines)
+    setVisibleLineCount(0)
+
+    audioEngineRef.current?.message()
+
+    // Birthday gold firework on enter
+    if (!reducedMotion && isTodayBirthday(guest.birthday, today)) {
+      starFieldRef.current?.spawnFirework(0, 0.5, 0, COLORS.starGold, 80)
+    }
+
+    const sceneEntry = audioCtx.currentTime
+    const sceneDurationS = SCENES.MESSAGE.end - SCENES.MESSAGE.start
+    const lineDelay = 1.3
+    let lastVisibleLine = -1
+    let lastFwInterval = -1
+    let msgRaf = 0
+
+    function animateMessage() {
+      const elapsed = audioCtx.currentTime - sceneEntry
+
+      // Reveal lines one at a time
+      const lineIndex = Math.floor(elapsed / lineDelay)
+      if (lineIndex > lastVisibleLine && lineIndex < lines.length) {
+        lastVisibleLine = lineIndex
+        setVisibleLineCount(lineIndex + 1)
+        setLiveText(lines[lineIndex]!)
+      }
+
+      // Calmer fireworks: 1 every 3s
+      if (!reducedMotion) {
+        const fwInterval = Math.floor(elapsed / 3)
+        if (fwInterval > lastFwInterval) {
+          lastFwInterval = fwInterval
+          const color = COLORS.fireworks[Math.floor(Math.random() * COLORS.fireworks.length)]!
+          const x = (Math.random() * 2 - 1) * 2
+          const y = (Math.random() * 2 - 1) * 1.5
+          starFieldRef.current?.spawnFirework(x, y, 0, color)
+        }
+      }
+
+      if (elapsed < sceneDurationS) {
+        msgRaf = requestAnimationFrame(animateMessage)
+      }
+    }
+    msgRaf = requestAnimationFrame(animateMessage)
+
+    return () => { cancelAnimationFrame(msgRaf) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
+  // Scene 6: Snow (38–45s)
   useEffect(() => {
-    if (currentScene === 'SNOW') setLiveText('Happy New Year!')
+    if (currentScene !== 'SNOW') return
+
+    setLiveText('Happy New Year!')
+    audioEngineRef.current?.fadeOut()
+
+    const reducedMotion = reducedMotionRef.current
+
+    if (!reducedMotion) {
+      starFieldRef.current?.fallAsSnow()
+      starFieldRef.current?.spawnReturnStar()
+    }
+
+    // Fade login overlay back in over 5s driven by audioCtx time
+    const sceneEntry = audioCtx.currentTime
+    const fadeDuration = 5
+    let snowRaf = 0
+
+    function animateSnow() {
+      const elapsed = audioCtx.currentTime - sceneEntry
+      const t = Math.min(elapsed / fadeDuration, 1)
+      setSnowOverlayOpacity(t)
+      if (t < 1) {
+        snowRaf = requestAnimationFrame(animateSnow)
+      }
+    }
+    snowRaf = requestAnimationFrame(animateSnow)
+
+    return () => { cancelAnimationFrame(snowRaf) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
   function handleSkip() {
@@ -324,7 +504,52 @@ export default function ShowPage({
         >
           {guest.displayName}
         </div>
+
+        {/* Scene 4: year text (reduced-motion only) */}
+        <div
+          className={styles.midnightYear}
+          style={{ opacity: midnightYearOpacity }}
+          aria-hidden="true"
+        >
+          {midnightYear}
+        </div>
+
+        {/* Scene 5: message lines */}
+        <div className={styles.messageOverlay} aria-hidden="true">
+          {messageLines.map((line, i) => (
+            <div
+              key={i}
+              className={`${styles.messageLine}${i === messageLines.length - 1 ? ` ${styles.messageSign}` : ''}`}
+              style={{ opacity: i < visibleLineCount ? 1 : 0 }}
+            >
+              {line}
+            </div>
+          ))}
+        </div>
       </div>
+
+      {/* Scene 6: snow overlay — login page fades back in */}
+      <div
+        className={styles.loginSnapshot}
+        style={{ opacity: snowOverlayOpacity, transition: 'none' }}
+        aria-hidden="true"
+      />
+
+      {/* Sentinel div at login-star screen position (screen center, same as StarGlow in LoginPage) */}
+      <div
+        ref={loginStarRef}
+        style={{
+          position: 'fixed',
+          left: '50%',
+          top: '50%',
+          width: 1,
+          height: 1,
+          transform: 'translate(-50%, -50%)',
+          pointerEvents: 'none',
+          visibility: 'hidden',
+        }}
+        aria-hidden="true"
+      />
 
       <ShowControls muted={muted} onMute={handleMute} onSkip={handleSkip} />
       <LiveRegion text={liveText} />

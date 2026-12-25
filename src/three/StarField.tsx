@@ -123,6 +123,15 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
         dispose() {
           handleRef.current?.dispose()
         },
+        setNameGradient(active: boolean) {
+          handleRef.current?.setNameGradient(active)
+        },
+        tickGradient(time: number) {
+          handleRef.current?.tickGradient(time)
+        },
+        getNameStarPositions(): { x: number; y: number; z: number }[] {
+          return handleRef.current?.getNameStarPositions() ?? []
+        },
         get onStarIgnited(): (() => void) | null {
           return handleRef.current?.onStarIgnited ?? null
         },

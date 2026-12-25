@@ -9,6 +9,7 @@ import { ShowControls } from './ShowControls'
 import StarField from '../../three/StarField'
 import type { StarFieldHandle } from '../../three/StarField'
 import type { AuroraHandle } from '../../three/aurora'
+import type { SparklesHandle } from '../../three/sparkles'
 import styles from './ShowPage.module.css'
 
 // ---------------------------------------------------------------------------
@@ -131,6 +132,7 @@ export default function ShowPage({
   const starFieldRef = useRef<StarFieldHandle>(null)
   const audioEngineRef = useRef<AudioEngineInterface | null>(null)
   const auroraRef = useRef<AuroraHandle | null>(null)
+  const sparklesRef = useRef<SparklesHandle | null>(null)
 
   // Computed once at mount; preference doesn't change mid-session
   const reducedMotionRef = useRef(window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -367,9 +369,15 @@ export default function ShowPage({
     setScene2Opacity(0)
     setLiveText(effectiveGuest.displayName)
 
+    // Audio: crossfade into waltz
+    audioEngineRef.current?.transitionTo('waltz', 2000)
+
     const reducedMotion = reducedMotionRef.current
+    const sceneEntry = audioCtx.currentTime
     let swirlRaf = 0
+    let gradRaf = 0
     let disposed = false
+    let gradientTimer: ReturnType<typeof setTimeout> | null = null
 
     async function run() {
       const positions = await textToStarPositions(
@@ -412,9 +420,42 @@ export default function ShowPage({
 
     void run()
 
+    // Start gradient and sparkles 2s into the scene (name is forming)
+    gradientTimer = setTimeout(() => {
+      if (disposed) return
+      starFieldRef.current?.setNameGradient(true)
+
+      const namePositions = starFieldRef.current?.getNameStarPositions() ?? []
+      if (namePositions.length > 0) {
+        const ctx3d = starFieldRef.current?.getScene()
+        if (ctx3d) {
+          import('../../three/sparkles').then(({ createSparkles }) => {
+            if (!disposed) {
+              sparklesRef.current = createSparkles(ctx3d.scene, namePositions)
+            }
+          }).catch(() => {})
+        }
+      }
+    }, 2000)
+
+    // Ongoing rAF: tick gradient and sparkles
+    function animateGradient() {
+      if (disposed) return
+      const elapsed = audioCtx.currentTime - sceneEntry
+      starFieldRef.current?.tickGradient(elapsed)
+      sparklesRef.current?.tick(elapsed)
+      gradRaf = requestAnimationFrame(animateGradient)
+    }
+    gradRaf = requestAnimationFrame(animateGradient)
+
     return () => {
       disposed = true
+      if (gradientTimer !== null) clearTimeout(gradientTimer)
       if (swirlRaf) cancelAnimationFrame(swirlRaf)
+      cancelAnimationFrame(gradRaf)
+      starFieldRef.current?.setNameGradient(false)
+      sparklesRef.current?.dispose()
+      sparklesRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])

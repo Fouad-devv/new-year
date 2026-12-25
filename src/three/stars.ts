@@ -21,6 +21,9 @@ export interface StarFieldHandle {
   getScene(): { scene: THREE.Scene; camera: THREE.PerspectiveCamera } | null
   dispose(): void
   onStarIgnited: (() => void) | null
+  setNameGradient(active: boolean): void
+  tickGradient(time: number): void
+  getNameStarPositions(): { x: number; y: number; z: number }[]
 }
 
 const MAX_STARS = 12000
@@ -117,6 +120,8 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
   const uniforms = {
     uTime: { value: 0 },
     uPixelRatio: { value: getPixelRatio() },
+    uNameActive: { value: false },
+    uGradientTime: { value: 0 },
   }
 
   const material = new THREE.ShaderMaterial({
@@ -136,6 +141,9 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
   let isDisposed = false
   // Time source injected from ShowPage so animations use audioCtx.currentTime
   let getTime: () => number = () => performance.now() / 1000
+  // Track last text star positions for sparkles
+  let lastTextTargets: Float32Array | null = null
+  let lastTextStarCount = 0
 
   function setTimeSource(fn: () => number): void {
     getTime = fn
@@ -199,6 +207,9 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       textTargets[i * 3 + 1] = p.y
       textTargets[i * 3 + 2] = 0
     }
+    // Store for getNameStarPositions
+    lastTextTargets = textTargets
+    lastTextStarCount = n
 
     // Copy current progress values into positions (blend from where they are)
     for (let i = 0; i < n; i++) {
@@ -585,7 +596,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     const rsMat = new THREE.ShaderMaterial({
       vertexShader: vertShader,
       fragmentShader: fragShader,
-      uniforms: { uTime: { value: 0 } },
+      uniforms: { uTime: { value: 0 }, uNameActive: { value: false }, uGradientTime: { value: 0 } },
       transparent: true,
       depthWrite: false,
     })
@@ -614,6 +625,27 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     requestAnimationFrame(animateReturn)
   }
 
+  function setNameGradient(active: boolean): void {
+    uniforms.uNameActive.value = active
+  }
+
+  function tickGradient(time: number): void {
+    uniforms.uGradientTime.value = time
+  }
+
+  function getNameStarPositions(): { x: number; y: number; z: number }[] {
+    if (!lastTextTargets) return []
+    const result: { x: number; y: number; z: number }[] = []
+    for (let i = 0; i < lastTextStarCount; i++) {
+      result.push({
+        x: lastTextTargets[i * 3]!,
+        y: lastTextTargets[i * 3 + 1]!,
+        z: lastTextTargets[i * 3 + 2]!,
+      })
+    }
+    return result
+  }
+
   function dispose(): void {
     isDisposed = true
     currentAnim = null
@@ -638,6 +670,9 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     setTimeSource,
     getScene() { return { scene, camera } },
     dispose,
+    setNameGradient,
+    tickGradient,
+    getNameStarPositions,
     get onStarIgnited() {
       return handle_onStarIgnited
     },

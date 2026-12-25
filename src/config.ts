@@ -1,10 +1,12 @@
 export const SCENES = {
-  LIGHTS_OUT: { start: 0,  end: 4  },
-  YOUR_DAYS:  { start: 4,  end: 13 },
-  YOUR_NAME:  { start: 13, end: 20 },
-  MIDNIGHT:   { start: 20, end: 27 },
-  MESSAGE:    { start: 27, end: 38 },
-  SNOW:       { start: 38, end: 45 },
+  SHOOTING_STAR: { start: 0,  end: 5  },
+  YOUR_DAYS:     { start: 5,  end: 16 },
+  YOUR_NAME:     { start: 16, end: 25 },
+  FLOWER:        { start: 25, end: 40 },
+  TREE:          { start: 40, end: 55 },
+  MIDNIGHT:      { start: 55, end: 67 },
+  MESSAGE:       { start: 67, end: 80 },
+  RETURN:        { start: 80, end: 88 },
 } as const
 
 export const COLORS = {

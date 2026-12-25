@@ -1,5 +1,5 @@
 export type AppState = 'login' | 'looking' | 'error' | 'show'
-export type SceneName = 'LIGHTS_OUT' | 'YOUR_DAYS' | 'YOUR_NAME' | 'MIDNIGHT' | 'MESSAGE' | 'SNOW'
+export type SceneName = 'SHOOTING_STAR' | 'YOUR_DAYS' | 'YOUR_NAME' | 'FLOWER' | 'TREE' | 'MIDNIGHT' | 'MESSAGE' | 'RETURN'
 
 export interface DecryptedGuest {
   displayName: string

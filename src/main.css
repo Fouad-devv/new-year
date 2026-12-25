@@ -1,3 +1,14 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: 'Fraunces', serif; background: #0B1033; color: white; }
 :focus-visible { outline: 2px solid #ffd700; outline-offset: 3px; }
+
+@keyframes sparkle-burst {
+  0% {
+    transform: translate(-50%, -50%) rotate(var(--angle, 0deg)) translateX(0px);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(var(--angle, 0deg)) translateX(20px) scale(0);
+    opacity: 0;
+  }
+}

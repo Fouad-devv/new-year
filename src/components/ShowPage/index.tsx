@@ -10,6 +10,25 @@ import StarField from '../../three/StarField'
 import type { StarFieldHandle } from '../../three/StarField'
 import styles from './ShowPage.module.css'
 
+// ---------------------------------------------------------------------------
+// Quality detection
+// ---------------------------------------------------------------------------
+
+type Quality = 'high' | 'mid' | 'low'
+
+export function detectQuality(): Quality {
+  const cores = navigator.hardwareConcurrency ?? 4
+  const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 4
+  const dpr = window.devicePixelRatio ?? 1
+  if (dpr >= 2 && cores >= 4) return 'high'
+  if (cores <= 2 || mem <= 2) return 'low'
+  return 'mid'
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
 function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
   const lines: string[] = []
   const isBirthday = isTodayBirthday(guest.birthday, today)
@@ -32,12 +51,14 @@ function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
 }
 
 function getSceneForElapsed(elapsed: number): SceneName {
-  if (elapsed < SCENES.YOUR_DAYS.start) return 'LIGHTS_OUT'
+  if (elapsed < SCENES.YOUR_DAYS.start) return 'SHOOTING_STAR'
   if (elapsed < SCENES.YOUR_NAME.start) return 'YOUR_DAYS'
-  if (elapsed < SCENES.MIDNIGHT.start) return 'YOUR_NAME'
+  if (elapsed < SCENES.FLOWER.start) return 'YOUR_NAME'
+  if (elapsed < SCENES.TREE.start) return 'FLOWER'
+  if (elapsed < SCENES.MIDNIGHT.start) return 'TREE'
   if (elapsed < SCENES.MESSAGE.start) return 'MIDNIGHT'
-  if (elapsed < SCENES.SNOW.start) return 'MESSAGE'
-  return 'SNOW'
+  if (elapsed < SCENES.RETURN.start) return 'MESSAGE'
+  return 'RETURN'
 }
 
 export default function ShowPage({
@@ -49,7 +70,24 @@ export default function ShowPage({
   audioCtx: AudioContext
   onDone: () => void
 }) {
-  const [currentScene, setCurrentScene] = useState<SceneName>('LIGHTS_OUT')
+  // Quality detection — run once at mount
+  const qualityRef = useRef<Quality>(detectQuality())
+
+  // Dev shortcuts: substitute fake guest when ?scene= or ?t= params present
+  // import.meta.env.DEV is replaced with `false` in production — dead code is stripped
+  let effectiveGuest = guest
+  if (import.meta.env.DEV) {
+    const devParams = new URLSearchParams(window.location.search)
+    if (devParams.has('scene') || devParams.has('t')) {
+      effectiveGuest = {
+        displayName: 'Test',
+        birthday: '1990-01-01',
+        message: 'This is your message for testing.',
+      }
+    }
+  }
+
+  const [currentScene, setCurrentScene] = useState<SceneName>('SHOOTING_STAR')
   const [muted, setMuted] = useState(false)
   const [skipping, setSkipping] = useState(false)
   const [liveText, setLiveText] = useState('')
@@ -67,16 +105,16 @@ export default function ShowPage({
   // Scene 3 visual state
   const textPositionsRef = useRef<Array<{ x: number; y: number }> | null>(null)
 
-  // Scene 4 visual state (reduced-motion only year text)
+  // Scene 6 visual state (reduced-motion only year text)
   const [midnightYear, setMidnightYear] = useState('')
   const [midnightYearOpacity, setMidnightYearOpacity] = useState(0)
 
-  // Scene 5 visual state
+  // Scene 7 visual state
   const [messageLines, setMessageLines] = useState<string[]>([])
   const [visibleLineCount, setVisibleLineCount] = useState(0)
 
-  // Scene 6 visual state
-  const [snowOverlayOpacity, setSnowOverlayOpacity] = useState(0)
+  // Scene 8 visual state
+  const [returnOverlayOpacity, setReturnOverlayOpacity] = useState(0)
 
   // Ref to the transitional star glow div; measured on mount for return-star target
   const starGlowRef = useRef<HTMLDivElement>(null)
@@ -92,10 +130,10 @@ export default function ShowPage({
   // Computed once at mount; preference doesn't change mid-session
   const reducedMotionRef = useRef(window.matchMedia('(prefers-reduced-motion: reduce)').matches)
 
-  // Derived from prop — stable, no state needed
-  const isArabicName = /[؀-ۿ]/.test(guest.displayName)
+  // Derived from effectiveGuest — stable, no state needed
+  const isArabicName = /[؀-ۿ]/.test(effectiveGuest.displayName)
   const nameFontFamily = isArabicName ? FONT_FALLBACK : FONT_PRIMARY
-  const nameFontSize = Math.max(48, Math.min(64, 64 - Math.max(0, guest.displayName.length - 12) * 2))
+  const nameFontSize = Math.max(48, Math.min(64, 64 - Math.max(0, effectiveGuest.displayName.length - 12) * 2))
 
   void contentRef
 
@@ -109,7 +147,7 @@ export default function ShowPage({
         enteredScenesRef.current.add(scene)
       }
 
-      if (elapsed >= SCENES.SNOW.end) {
+      if (elapsed >= SCENES.RETURN.end) {
         onDone()
         return
       }
@@ -132,15 +170,34 @@ export default function ShowPage({
       }
     }
 
-    // Preload Three.js chunks so they're ready by t=4s
+    // Preload Three.js chunks so they're ready by t=5s
     import('../../three/stars').catch(() => {})
     import('../../three/scene').catch(() => {})
 
     audioEngineRef.current = new AudioEngine(audioCtx)
     startOffsetRef.current = audioCtx.currentTime
+
+    // Dev shortcuts: jump to scene or timestamp — STRIPPED in production build
+    if (import.meta.env.DEV) {
+      const params = new URLSearchParams(window.location.search)
+      const sceneParam = params.get('scene')?.toUpperCase()
+      const tParam = params.get('t')
+
+      if (sceneParam && Object.prototype.hasOwnProperty.call(SCENES, sceneParam)) {
+        const sceneName = sceneParam as SceneName
+        startOffsetRef.current = audioCtx.currentTime - SCENES[sceneName].start
+      } else if (tParam !== null) {
+        const t = parseFloat(tParam)
+        if (!isNaN(t)) {
+          startOffsetRef.current = audioCtx.currentTime - t
+        }
+      }
+    }
+
     startLoop()
     return () => {
       cancelAnimationFrame(rafRef.current)
+      audioEngineRef.current?.dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -161,9 +218,9 @@ export default function ShowPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioCtx])
 
-  // Scene 1: Lights Out (0–4s)
+  // Scene 1: Shooting Star (0–5s)
   useEffect(() => {
-    if (currentScene !== 'LIGHTS_OUT') return
+    if (currentScene !== 'SHOOTING_STAR') return
     setBgDark(true)
     setLoginSnapshotOpacity(0)
     setStarGlowDismissed(true)
@@ -171,13 +228,14 @@ export default function ShowPage({
     audioEngineRef.current?.startMusicBox()
   }, [currentScene])
 
-  // Scene 2: Your Days (4–13s)
+  // Scene 2: Your Days (5–16s)
   useEffect(() => {
     if (currentScene !== 'YOUR_DAYS') return
 
-    const days = daysAlive(guest.birthday, new Date())
+    const days = daysAlive(effectiveGuest.birthday, new Date())
     const reducedMotion = reducedMotionRef.current
-    const igniteDuration = reducedMotion ? 0.1 : 9
+    const sceneDurationS = SCENES.YOUR_DAYS.end - SCENES.YOUR_DAYS.start  // 11s
+    const igniteDuration = reducedMotion ? 0.1 : sceneDurationS
 
     setScene2Opacity(1)
     setLiveText('Every star here is a day you have lived')
@@ -191,12 +249,11 @@ export default function ShowPage({
 
     // Capture scene entry time from AudioContext — survives tab-hidden pauses
     const sceneEntryAudioTime = audioCtx.currentTime
-    const sceneDurationS = 9
     let counterRaf = 0
     let cameraRaf = 0
 
     // Counter: 0 → days, finishes 1.5s before scene end then holds the final number
-    const countDuration = sceneDurationS - 1.5  // finish at 7.5s, hold for 1.5s
+    const countDuration = sceneDurationS - 1.5
     function animateCounter() {
       const elapsed = audioCtx.currentTime - sceneEntryAudioTime
       const t = Math.min(elapsed / countDuration, 1)
@@ -209,7 +266,7 @@ export default function ShowPage({
     }
     counterRaf = requestAnimationFrame(animateCounter)
 
-    // Camera pull-back: z 5 → 8 over 9s, driven by audioCtx time
+    // Camera pull-back: z 5 → 8 over the scene duration, driven by audioCtx time
     function animateCamera() {
       const elapsed = audioCtx.currentTime - sceneEntryAudioTime
       const t = Math.min(elapsed / sceneDurationS, 1)
@@ -227,12 +284,12 @@ export default function ShowPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
-  // Scene 3: Your Name (13–20s)
+  // Scene 3: Your Name (16–25s)
   useEffect(() => {
     if (currentScene !== 'YOUR_NAME') return
 
     setScene2Opacity(0)
-    setLiveText(guest.displayName)
+    setLiveText(effectiveGuest.displayName)
 
     const reducedMotion = reducedMotionRef.current
     let swirlRaf = 0
@@ -240,7 +297,7 @@ export default function ShowPage({
 
     async function run() {
       const positions = await textToStarPositions(
-        guest.displayName,
+        effectiveGuest.displayName,
         nameFontFamily,
         window.innerWidth,
         window.innerHeight,
@@ -286,7 +343,20 @@ export default function ShowPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
-  // Scene 4: Midnight (20–27s)
+  // Scene 4: Flower (25–40s) — stub
+  useEffect(() => {
+    if (currentScene !== 'FLOWER') return
+    setScene2Opacity(0)
+    setLiveText('A flower blooms.')
+  }, [currentScene])
+
+  // Scene 5: Tree (40–55s) — stub
+  useEffect(() => {
+    if (currentScene !== 'TREE') return
+    setLiveText('A tree grows.')
+  }, [currentScene])
+
+  // Scene 6: Midnight (55–67s)
   useEffect(() => {
     if (currentScene !== 'MIDNIGHT') return
 
@@ -303,7 +373,7 @@ export default function ShowPage({
     }
 
     const sceneEntry = audioCtx.currentTime
-    const sceneDurationS = SCENES.MIDNIGHT.end - SCENES.MIDNIGHT.start
+    const sceneDurationS = SCENES.MIDNIGHT.end - SCENES.MIDNIGHT.start  // 12s
     let midnightFired = false
     let midRaf = 0
 
@@ -354,7 +424,7 @@ export default function ShowPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
-  // Scene 5: The Message (27–38s)
+  // Scene 7: The Message (67–80s)
   useEffect(() => {
     if (currentScene !== 'MESSAGE') return
 
@@ -365,19 +435,19 @@ export default function ShowPage({
     setMidnightYearOpacity(0)
 
     const today = new Date()
-    const lines = buildMessageLines(guest, today)
+    const lines = buildMessageLines(effectiveGuest, today)
     setMessageLines(lines)
     setVisibleLineCount(0)
 
     audioEngineRef.current?.message()
 
     // Birthday gold firework on enter
-    if (!reducedMotion && isTodayBirthday(guest.birthday, today)) {
+    if (!reducedMotion && isTodayBirthday(effectiveGuest.birthday, today)) {
       starFieldRef.current?.spawnFirework(0, 0.5, 0, COLORS.starGold, 80)
     }
 
     const sceneEntry = audioCtx.currentTime
-    const sceneDurationS = SCENES.MESSAGE.end - SCENES.MESSAGE.start
+    const sceneDurationS = SCENES.MESSAGE.end - SCENES.MESSAGE.start  // 13s
     const lineDelay = 1.3
     let lastVisibleLine = -1
     let lastFwInterval = -1
@@ -416,9 +486,9 @@ export default function ShowPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
-  // Scene 6: Snow (38–45s)
+  // Scene 8: Return (80–88s)
   useEffect(() => {
-    if (currentScene !== 'SNOW') return
+    if (currentScene !== 'RETURN') return
 
     setLiveText('Happy New Year!')
     audioEngineRef.current?.fadeOut()
@@ -436,19 +506,19 @@ export default function ShowPage({
     // Fade login overlay back in over 5s driven by audioCtx time
     const sceneEntry = audioCtx.currentTime
     const fadeDuration = 5
-    let snowRaf = 0
+    let returnRaf = 0
 
-    function animateSnow() {
+    function animateReturn() {
       const elapsed = audioCtx.currentTime - sceneEntry
       const t = Math.min(elapsed / fadeDuration, 1)
-      setSnowOverlayOpacity(t)
+      setReturnOverlayOpacity(t)
       if (t < 1) {
-        snowRaf = requestAnimationFrame(animateSnow)
+        returnRaf = requestAnimationFrame(animateReturn)
       }
     }
-    snowRaf = requestAnimationFrame(animateSnow)
+    returnRaf = requestAnimationFrame(animateReturn)
 
-    return () => { cancelAnimationFrame(snowRaf) }
+    return () => { cancelAnimationFrame(returnRaf) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
@@ -456,6 +526,7 @@ export default function ShowPage({
     setSkipping(true)
     audioCtx.suspend()
     cancelAnimationFrame(rafRef.current)
+    audioEngineRef.current?.dispose()
     starFieldRef.current?.dispose()
     setTimeout(() => onDone(), 500)
   }
@@ -466,6 +537,22 @@ export default function ShowPage({
       audioEngineRef.current?.setMute(next)
       return next
     })
+  }
+
+  // Touch sparkle burst
+  function handleTap(e: React.PointerEvent) {
+    if (skipping) return
+    const burst = document.createElement('div')
+    burst.style.cssText = `position:fixed;left:${e.clientX}px;top:${e.clientY}px;pointer-events:none;z-index:999`
+    for (let i = 0; i < 5; i++) {
+      const dot = document.createElement('div')
+      const angle = (i / 5) * 360
+      dot.style.cssText = `position:absolute;width:6px;height:6px;border-radius:50%;background:#FFD36E;--angle:${angle}deg;animation:sparkle-burst 0.4s ease-out forwards`
+      burst.appendChild(dot)
+    }
+    document.body.appendChild(burst)
+    setTimeout(() => burst.remove(), 500)
+    audioEngineRef.current?.sparkleChime()
   }
 
   const bgTransition = reducedMotionRef.current
@@ -481,6 +568,7 @@ export default function ShowPage({
         transition: bgTransition,
         backgroundColor: bgDark ? '#0B1033' : '#0a1628',
       }}
+      onPointerDown={handleTap}
     >
       {/* Star field — WebGL canvas, or fallback text if WebGL unavailable */}
       {noWebGL ? (
@@ -503,11 +591,11 @@ export default function ShowPage({
               textAlign: 'center',
             }}
           >
-            {guest.displayName}
+            {effectiveGuest.displayName}
           </span>
         </div>
       ) : (
-        <StarField ref={starFieldRef} onNoWebGL={() => setNoWebGL(true)} />
+        <StarField ref={starFieldRef} quality={qualityRef.current} onNoWebGL={() => setNoWebGL(true)} />
       )}
 
       {/* Login page look that fades out in scene 1 */}
@@ -556,10 +644,10 @@ export default function ShowPage({
             fontFamily: nameFontFamily,
           }}
         >
-          {guest.displayName}
+          {effectiveGuest.displayName}
         </div>
 
-        {/* Scene 4: year text (reduced-motion only) */}
+        {/* Scene 6: year text (reduced-motion only) */}
         <div
           className={styles.midnightYear}
           style={{ opacity: midnightYearOpacity }}
@@ -568,7 +656,7 @@ export default function ShowPage({
           {midnightYear}
         </div>
 
-        {/* Scene 5: message lines */}
+        {/* Scene 7: message lines */}
         <div className={styles.messageOverlay} aria-hidden="true">
           {messageLines.map((line, i) => (
             <div
@@ -582,13 +670,12 @@ export default function ShowPage({
         </div>
       </div>
 
-      {/* Scene 6: snow overlay — login page fades back in */}
+      {/* Scene 8: return overlay — login page fades back in */}
       <div
         className={styles.loginSnapshot}
-        style={{ opacity: snowOverlayOpacity, transition: 'none' }}
+        style={{ opacity: returnOverlayOpacity, transition: 'none' }}
         aria-hidden="true"
       />
-
 
       <ShowControls muted={muted} onMute={handleMute} onSkip={handleSkip} />
       <LiveRegion text={liveText} />

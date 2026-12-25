@@ -3,8 +3,11 @@ import type { StarFieldHandle } from './stars'
 
 export type { StarFieldHandle }
 
-const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: () => void }>(
-  function StarField({ onNoWebGL }, ref) {
+type Quality = 'high' | 'mid' | 'low'
+const QUALITY_MAX_STARS: Record<Quality, number> = { high: 12000, mid: 6000, low: 3000 }
+
+const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: () => void; quality?: Quality }>(
+  function StarField({ onNoWebGL, quality }, ref) {
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const handleRef = useRef<StarFieldHandle | null>(null)
 
@@ -31,6 +34,11 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
         const { renderer, scene, camera, dispose: disposeScene } = createScene(canvasRef.current)
         const starHandle = createStars(scene, camera)
         handleRef.current = starHandle
+
+        // Apply quality-based star count cap
+        if (quality) {
+          starHandle.setStarCount(QUALITY_MAX_STARS[quality])
+        }
 
         let lastTime = 0
         function loop(time: number) {

@@ -1,3 +1,24 @@
+/* ─── Skip link ─────────────────────────────────────────────── */
+
+.skipLink {
+  position: absolute;
+  top: -100%;
+  left: 16px;
+  z-index: 9999;
+  padding: 8px 16px;
+  background: #ffd700;
+  color: #1a1a00;
+  font-family: 'Fraunces', 'Amiri', serif;
+  font-size: 14px;
+  border-radius: 4px;
+  text-decoration: none;
+  transition: top 0.1s;
+}
+
+.skipLink:focus {
+  top: 16px;
+}
+
 /* ─── Keyframes ─────────────────────────────────────────────── */
 
 @keyframes snowfall {
@@ -139,7 +160,6 @@
   border-radius: 8px;
   padding: 12px 16px;
   min-height: 44px;
-  outline: none;
   transition: border-color 0.2s;
 }
 
@@ -175,7 +195,6 @@
   padding: 12px 8px;
   min-height: 44px;
   text-align: center;
-  outline: none;
   transition: border-color 0.2s;
   min-width: 0;
 }

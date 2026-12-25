@@ -59,6 +59,7 @@ export default function ShowPage({
   const [muted, setMuted] = useState(false)
   const [skipping, setSkipping] = useState(false)
   const [liveText, setLiveText] = useState('')
+  const [noWebGL, setNoWebGL] = useState(false)
 
   // Scene 1 visual state
   const [bgDark, setBgDark] = useState(false)
@@ -466,8 +467,33 @@ export default function ShowPage({
         backgroundColor: bgDark ? '#000000' : '#0a1628',
       }}
     >
-      {/* Star field — Task 8 */}
-      <StarField ref={starFieldRef} />
+      {/* Star field — WebGL canvas, or fallback text if WebGL unavailable */}
+      {noWebGL ? (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+          }}
+          aria-hidden="true"
+        >
+          <span
+            style={{
+              fontFamily: 'Fraunces, serif',
+              fontSize: '72px',
+              color: '#ffffff',
+              textAlign: 'center',
+            }}
+          >
+            {guest.displayName}
+          </span>
+        </div>
+      ) : (
+        <StarField ref={starFieldRef} onNoWebGL={() => setNoWebGL(true)} />
+      )}
 
       {/* Login page look that fades out in scene 1 */}
       <div

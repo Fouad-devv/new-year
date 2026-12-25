@@ -3,8 +3,8 @@ import type { StarFieldHandle } from './stars'
 
 export type { StarFieldHandle }
 
-const StarField = forwardRef<StarFieldHandle, { className?: string }>(
-  function StarField(_props, ref) {
+const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: () => void }>(
+  function StarField({ onNoWebGL }, ref) {
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const handleRef = useRef<StarFieldHandle | null>(null)
 
@@ -19,7 +19,10 @@ const StarField = forwardRef<StarFieldHandle, { className?: string }>(
         // WebGL support check
         const test = document.createElement('canvas')
         const hasWebGL = !!(test.getContext('webgl2') || test.getContext('webgl'))
-        if (!hasWebGL) return undefined
+        if (!hasWebGL) {
+          onNoWebGL?.()
+          return undefined
+        }
 
         const { createScene } = await import('./scene')
         const { createStars } = await import('./stars')

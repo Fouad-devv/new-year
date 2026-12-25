@@ -81,6 +81,7 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
 
   return (
     <div className={styles.root}>
+      <a href="#main-form" className={styles.skipLink}>Skip to form</a>
       <Snow />
       <div className={styles.formWrapper}>
         <StarGlow
@@ -89,6 +90,7 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
         />
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
         <div
+          id="main-form"
           className={styles.form}
           onKeyDown={(e) => { if (e.key === 'Enter') handleSubmit() }}
         >

@@ -538,24 +538,31 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     requestAnimationFrame(animateCore)
   }
 
-  function spawnReturnStar(fromNDC: { x: number; y: number }, toNDC: { x: number; y: number }): void {
-    // After fallAsSnow, positions[0..2] holds star 0's last blended position (progress reset to 0)
-    const sx = positions[0] ?? 0
-    const sy = positions[1] ?? 0
-    const sz = positions[2] ?? 0
-
-    void fromNDC // start is taken from star world position above
-
-    // Convert toNDC (login star screen position) to world coords at z=3
-    const targetZ = 3
-    const v = new THREE.Vector3(toNDC.x, toNDC.y, -1)
+  function ndcToWorld(ndc: { x: number; y: number }, worldZ: number): THREE.Vector3 {
+    const v = new THREE.Vector3(ndc.x, ndc.y, -1)
     v.unproject(camera)
     const camPos = camera.position
     const dir = new THREE.Vector3().subVectors(v, camPos).normalize()
-    const tParam = dir.z !== 0 ? (targetZ - camPos.z) / dir.z : 0
-    const tx = camPos.x + dir.x * tParam
-    const ty = camPos.y + dir.y * tParam
-    const tz = targetZ
+    const tParam = dir.z !== 0 ? (worldZ - camPos.z) / dir.z : 0
+    return new THREE.Vector3(
+      camPos.x + dir.x * tParam,
+      camPos.y + dir.y * tParam,
+      worldZ,
+    )
+  }
+
+  function spawnReturnStar(fromNDC: { x: number; y: number }, toNDC: { x: number; y: number }): void {
+    const targetZ = 3
+    // Convert both NDC positions to world coordinates at the same z plane
+    const from = ndcToWorld(fromNDC, targetZ)
+    const to = ndcToWorld(toNDC, targetZ)
+
+    const sx = from.x
+    const sy = from.y
+    const sz = from.z
+    const tx = to.x
+    const ty = to.y
+    const tz = to.z
 
     const rsPos = new Float32Array([sx, sy, sz])
     const rsTarget = new Float32Array([tx, ty, tz])

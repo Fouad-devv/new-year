@@ -64,6 +64,14 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
   const progresses = new Float32Array(MAX_STARS)
   const initialPositions = new Float32Array(MAX_STARS * 3)
 
+  // 4 color tints by index hash — stars ignite from white toward their tint
+  const tints: [number, number, number][] = [
+    [0.659, 0.847, 1.0],   // ice blue  #A8D8FF
+    [1.0, 0.827, 0.431],   // gold      #FFD36E
+    [1.0, 0.549, 0.380],   // rose      #FF8C61
+    [0.627, 0.420, 1.0],   // violet    #A06BFF
+  ]
+
   // Fill initial random positions
   for (let i = 0; i < MAX_STARS; i++) {
     const [x, y, z] = randomSpherePoint(5)
@@ -81,16 +89,10 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     sizes[i] = rand(1.5, 4.0)
     progresses[i] = 0
 
-    // ~15% gold, rest white
-    if (Math.random() < 0.15) {
-      colors[i * 3] = 1.0
-      colors[i * 3 + 1] = 0.843
-      colors[i * 3 + 2] = 0.0
-    } else {
-      colors[i * 3] = 0.91
-      colors[i * 3 + 1] = 0.956
-      colors[i * 3 + 2] = 1.0
-    }
+    const tint = tints[i % 4]!
+    colors[i * 3]     = tint[0]
+    colors[i * 3 + 1] = tint[1]
+    colors[i * 3 + 2] = tint[2]
   }
 
   const geometry = new THREE.BufferGeometry()

@@ -18,6 +18,6 @@ void main() {
   vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
   gl_Position = projectionMatrix * mvPos;
   gl_PointSize = max(aSize * (8.0 * uPixelRatio / -mvPos.z), 1.0);
-  vColor = aColor;
+  vColor = mix(vec3(1.0), aColor, min(aProgress, 1.0));
   vAlpha = aProgress;
 }

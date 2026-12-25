@@ -8,6 +8,7 @@ import { LiveRegion } from './LiveRegion'
 import { ShowControls } from './ShowControls'
 import StarField from '../../three/StarField'
 import type { StarFieldHandle } from '../../three/StarField'
+import type { AuroraHandle } from '../../three/aurora'
 import styles from './ShowPage.module.css'
 
 // ---------------------------------------------------------------------------
@@ -129,6 +130,7 @@ export default function ShowPage({
   const contentRef = useRef<HTMLDivElement>(null)
   const starFieldRef = useRef<StarFieldHandle>(null)
   const audioEngineRef = useRef<AudioEngineInterface | null>(null)
+  const auroraRef = useRef<AuroraHandle | null>(null)
 
   // Computed once at mount; preference doesn't change mid-session
   const reducedMotionRef = useRef(window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -307,6 +309,16 @@ export default function ShowPage({
 
     audioEngineRef.current?.startPads()
 
+    // Aurora ribbons — load lazily so Three.js is already warm by t=5s
+    if (!reducedMotion) {
+      import('../../three/aurora').then(({ createAurora }) => {
+        const ctx3d = starFieldRef.current?.getScene()
+        if (!ctx3d) return
+        const aurora = createAurora(ctx3d.scene)
+        auroraRef.current = aurora
+      }).catch(() => { /* aurora is non-critical */ })
+    }
+
     // Capture scene entry time from AudioContext — survives tab-hidden pauses
     const sceneEntryAudioTime = audioCtx.currentTime
     let counterRaf = 0
@@ -326,11 +338,13 @@ export default function ShowPage({
     }
     counterRaf = requestAnimationFrame(animateCounter)
 
-    // Camera pull-back: z 5 → 8 over the scene duration, driven by audioCtx time
+    // Camera pull-back: z 5 → 7 over the scene duration, driven by audioCtx time
+    // Aurora is ticked here so it shares the same rAF cadence
     function animateCamera() {
       const elapsed = audioCtx.currentTime - sceneEntryAudioTime
       const t = Math.min(elapsed / sceneDurationS, 1)
-      starFieldRef.current?.setCameraZ(5 + t * 3)
+      starFieldRef.current?.setCameraZ(5 + t * 2)
+      auroraRef.current?.tick(elapsed)
       if (t < 1) {
         cameraRaf = requestAnimationFrame(animateCamera)
       }
@@ -340,6 +354,8 @@ export default function ShowPage({
     return () => {
       cancelAnimationFrame(counterRaf)
       cancelAnimationFrame(cameraRaf)
+      auroraRef.current?.dispose()
+      auroraRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])

@@ -4,6 +4,7 @@ export async function textToStarPositions(
   viewportWidth: number,
   viewportHeight: number,
   maxStars?: number,
+  cameraZ: number = 5,
 ): Promise<Array<{ x: number; y: number }>> {
   // 1. Wait for the font to be ready
   await document.fonts.load('bold 1em ' + fontFamily)
@@ -70,9 +71,11 @@ export async function textToStarPositions(
       const idx = (py * width + px) * 4
       const alpha = data[idx + 3]
       if (alpha !== undefined && alpha > 128) {
-        // Convert to Three.js coords
-        const x = (px / width - 0.5) * 2 * aspectRatio
-        const y = -(py / height - 0.5) * 2
+        // Convert to Three.js world coords matching the camera FOV at cameraZ
+        const halfH = cameraZ * Math.tan(Math.PI / 6)
+        const halfW = halfH * aspectRatio
+        const x = (px / width - 0.5) * 2 * halfW
+        const y = -(py / height - 0.5) * 2 * halfH
         positions.push({ x, y })
       }
     }

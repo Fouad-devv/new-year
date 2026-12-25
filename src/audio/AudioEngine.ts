@@ -15,6 +15,7 @@ export class AudioEngine implements AudioEngineInterface {
   private muteGain: GainNode
   private reverb: ConvolverNode
   private padOscillators: OscillatorNode[] = []
+  private melodyGains: GainNode[] = []
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx
@@ -27,18 +28,28 @@ export class AudioEngine implements AudioEngineInterface {
     this.reverb.connect(this.masterGain)
   }
 
+  private clearMelody(): void {
+    for (const g of this.melodyGains) {
+      try { g.disconnect() } catch { /* already disconnected */ }
+    }
+    this.melodyGains = []
+  }
+
   startMusicBox(): void {
+    this.clearMelody()
     // Play first 8 notes of MELODY, solo music box, soft
     let time = this.ctx.currentTime
     for (let i = 0; i < 8 && i < MELODY.length; i++) {
       const note = MELODY[i]!
       const node = musicBox(this.ctx, note.freq, time, 0.3)
       node.connect(this.masterGain)
+      this.melodyGains.push(node)
       time += note.beats * BEAT_DURATION
     }
   }
 
   startPads(): void {
+    this.clearMelody()
     const ctx = this.ctx
     const when = ctx.currentTime
     // Sustained pads on G/B/D chord tones (G3=196, B3=247, D4=294), looping softly
@@ -76,11 +87,13 @@ export class AudioEngine implements AudioEngineInterface {
     for (const note of MELODY) {
       const node = musicBox(ctx, note.freq, time, 0.2)
       node.connect(this.masterGain)
+      this.melodyGains.push(node)
       time += note.beats * BEAT_DURATION
     }
   }
 
   startBells(): void {
+    this.clearMelody()
     const ctx = this.ctx
     const when = ctx.currentTime
 
@@ -89,17 +102,20 @@ export class AudioEngine implements AudioEngineInterface {
     for (const freq of bellFreqs) {
       const node = bell(ctx, freq, when, 0.2)
       node.connect(this.masterGain)
+      this.melodyGains.push(node)
     }
 
     // Bass note G2 (98Hz) pad, slightly louder
     const bassNode = pad(ctx, 98, when, 7, 0.08)
     bassNode.connect(this.masterGain)
+    this.melodyGains.push(bassNode)
 
     // Continue melody with bell tones
     let time = when + 0.5
     for (const note of MELODY) {
       const node = bell(ctx, note.freq, time, 0.12)
       node.connect(this.masterGain)
+      this.melodyGains.push(node)
       time += note.beats * BEAT_DURATION
     }
   }
@@ -131,6 +147,7 @@ export class AudioEngine implements AudioEngineInterface {
   }
 
   message(): void {
+    this.clearMelody()
     const ctx = this.ctx
     const when = ctx.currentTime
 
@@ -150,6 +167,7 @@ export class AudioEngine implements AudioEngineInterface {
     for (const note of MELODY) {
       const node = musicBox(ctx, note.freq, time, 0.2)
       node.connect(this.masterGain)
+      this.melodyGains.push(node)
       time += note.beats * BEAT_DURATION
     }
   }

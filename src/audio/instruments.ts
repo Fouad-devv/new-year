@@ -22,19 +22,11 @@ export function musicBox(ctx: AudioContext, freq: number, when = ctx.currentTime
   envelope.gain.linearRampToValueAtTime(gain, when + 0.001)
   envelope.gain.exponentialRampToValueAtTime(0.0001, when + 0.4)
 
-  const reverb = createReverb(ctx)
-
-  const masterGain = ctx.createGain()
-  masterGain.gain.value = 1
-
   osc.connect(envelope)
-  envelope.connect(reverb)
-  reverb.connect(masterGain)
-
   osc.start(when)
   osc.stop(when + 0.5)
 
-  return masterGain
+  return envelope
 }
 
 export function pad(ctx: AudioContext, freq: number, when: number, duration: number, gain = 0.15): GainNode {

@@ -50,9 +50,9 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
     // 1. Create/resume AudioContext SYNCHRONOUSLY — before any await
     if (!audioCtxRef.current) {
       audioCtxRef.current = new AudioContext()
-    } else if (audioCtxRef.current.state === 'suspended') {
-      audioCtxRef.current.resume()
     }
+    // Always resume — a new context can start suspended on Safari
+    void audioCtxRef.current.resume()
 
     // 2. Parse birthday fields
     const dd = parseInt(ddRef.current, 10)
@@ -76,6 +76,9 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
       } else {
         setLocalState('error')
       }
+    }).catch((err: unknown) => {
+      console.error(err)
+      setLocalState('error')
     })
   }
 

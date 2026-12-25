@@ -16,13 +16,7 @@ function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
   const isChristmasPeriod = isDecember24To26(today)
   const daysUntil = daysUntilBirthday(guest.birthday, today)
   const birthYear = parseInt(guest.birthday.slice(0, 4), 10)
-  const birthMonth = parseInt(guest.birthday.slice(5, 7), 10)
-  const birthDay = parseInt(guest.birthday.slice(8, 10), 10)
-  const todayUTCMonth = today.getUTCMonth() + 1
-  const todayUTCDay = today.getUTCDate()
-  const birthdayPassedIn2027 =
-    todayUTCMonth > birthMonth || (todayUTCMonth === birthMonth && todayUTCDay >= birthDay)
-  const age2027 = birthdayPassedIn2027 ? 2027 - birthYear : 2027 - birthYear - 1
+  const age2027 = 2027 - birthYear
   const greeting = isChristmasPeriod
     ? `Merry Christmas and Happy New Year, ${guest.displayName}.`
     : `Happy New Year, ${guest.displayName}.`
@@ -127,6 +121,10 @@ export default function ShowPage({
 
   // Mount: start the rAF timeline
   useEffect(() => {
+    // Preload Three.js chunks so they're ready by t=4s
+    import('../../three/stars').catch(() => {})
+    import('../../three/scene').catch(() => {})
+
     audioEngineRef.current = new AudioEngine(audioCtx)
     startOffsetRef.current = audioCtx.currentTime
     startLoop()
@@ -234,6 +232,8 @@ export default function ShowPage({
         nameFontFamily,
         window.innerWidth,
         window.innerHeight,
+        undefined,
+        starFieldRef.current?.getCameraZ() ?? 8,
       )
       textPositionsRef.current = positions
 
@@ -442,6 +442,7 @@ export default function ShowPage({
     setSkipping(true)
     audioCtx.suspend()
     cancelAnimationFrame(rafRef.current)
+    starFieldRef.current?.dispose()
     setTimeout(() => onDone(), 500)
   }
 

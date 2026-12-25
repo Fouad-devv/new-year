@@ -85,6 +85,9 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
         setCameraZ(z: number) {
           handleRef.current?.setCameraZ(z)
         },
+        getCameraZ(): number {
+          return handleRef.current?.getCameraZ() ?? 5
+        },
         tick(t: number, d: number) {
           handleRef.current?.tick(t, d)
         },
@@ -96,6 +99,9 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
         },
         setTimeSource(fn: () => number) {
           handleRef.current?.setTimeSource(fn)
+        },
+        dispose() {
+          handleRef.current?.dispose()
         },
         get onStarIgnited(): (() => void) | null {
           return handleRef.current?.onStarIgnited ?? null

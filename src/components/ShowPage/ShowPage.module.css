@@ -43,7 +43,8 @@
   font-family: 'Fraunces', serif;
   text-align: center;
   transition: opacity 1s ease;
-  white-space: nowrap;
+  white-space: normal;
+  max-width: 90vw;
 }
 
 .dayCounter {

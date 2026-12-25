@@ -3,6 +3,7 @@ attribute vec3 aColor;
 attribute vec3 aTarget;
 attribute float aProgress;
 uniform float uTime;
+uniform float uPixelRatio;
 varying vec3 vColor;
 varying float vAlpha;
 
@@ -16,7 +17,7 @@ void main() {
 
   vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
   gl_Position = projectionMatrix * mvPos;
-  gl_PointSize = max(aSize * (280.0 / -mvPos.z), 1.0);
+  gl_PointSize = max(aSize * (8.0 * uPixelRatio / -mvPos.z), 1.0);
   vColor = aColor;
   vAlpha = aProgress;
 }

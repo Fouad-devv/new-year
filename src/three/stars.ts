@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import vertShader from './shaders/stars.vert.glsl?raw'
 import fragShader from './shaders/stars.frag.glsl?raw'
 import { textToStarPositions } from './textToStars'
+import { getPixelRatio } from '../utils/performance'
 
 export interface StarFieldHandle {
   igniteStars(count: number, durationSeconds: number): void
@@ -12,10 +13,12 @@ export interface StarFieldHandle {
   reset(): void
   setStarCount(n: number): void
   setCameraZ(z: number): void
+  getCameraZ(): number
   tick(time: number, delta: number): void
   spawnFirework(x: number, y: number, z: number, color: string, particleCount?: number): void
   spawnReturnStar(): void
   setTimeSource(fn: () => number): void
+  dispose(): void
   onStarIgnited: (() => void) | null
 }
 
@@ -110,6 +113,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
 
   const uniforms = {
     uTime: { value: 0 },
+    uPixelRatio: { value: getPixelRatio() },
   }
 
   const material = new THREE.ShaderMaterial({
@@ -126,8 +130,9 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
   let activeCount = 0
   let currentAnim: Animation | null = null
   let handle_onStarIgnited: (() => void) | null = null
+  let isDisposed = false
   // Time source injected from ShowPage so animations use audioCtx.currentTime
-  let getTime: () => number = () => 0
+  let getTime: () => number = () => performance.now() / 1000
 
   function setTimeSource(fn: () => number): void {
     getTime = fn
@@ -164,6 +169,8 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
   }
 
   function swirl(progress: number): void {
+    // Clear any running ignite animation so swirl takes over
+    if (currentAnim?.type === 'ignite') currentAnim = null
     const n = activeCount
     for (let i = 0; i < n; i++) {
       const angle = (i / n) * Math.PI * 6 + progress * Math.PI * 2
@@ -201,7 +208,23 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       positions[i * 3 + 2] = positions[i * 3 + 2]! * (1 - cp) + tz * cp
       progresses[i] = 0
     }
+
+    // Scatter remaining stars off-screen (behind camera at z=-20) so they don't cover the text
+    for (let i = n; i < activeCount; i++) {
+      const cp = progresses[i]!
+      const tx = targets[i * 3]!
+      const ty = targets[i * 3 + 1]!
+      const tz = targets[i * 3 + 2]!
+      positions[i * 3] = positions[i * 3]! * (1 - cp) + tx * cp
+      positions[i * 3 + 1] = positions[i * 3 + 1]! * (1 - cp) + ty * cp
+      positions[i * 3 + 2] = positions[i * 3 + 2]! * (1 - cp) + tz * cp
+      progresses[i] = 0
+      targets[i * 3] = (Math.random() * 2 - 1) * 20
+      targets[i * 3 + 1] = (Math.random() * 2 - 1) * 20
+      targets[i * 3 + 2] = -20
+    }
     posAttr.needsUpdate = true
+    targetAttr.needsUpdate = true
     progressAttr.needsUpdate = true
 
     currentAnim = {
@@ -220,6 +243,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       window.innerWidth,
       window.innerHeight,
       activeCount,
+      camera.position.z,
     )
     formText(positions2d)
   }
@@ -293,10 +317,14 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       if (!staggerOffsets || !ignitedFlags) return
 
       let needsProgressUpdate = false
+      let allDone = true
       for (let i = 0; i < activeCount; i++) {
         const offset = staggerOffsets[i] ?? 0
         const starElapsed = elapsed - offset
-        if (starElapsed <= 0) continue
+        if (starElapsed <= 0) {
+          allDone = false
+          continue
+        }
 
         const rawT = Math.min(starElapsed / (duration - offset), 1)
         // Ease-in: first 60% slow (Math.pow), last 40% linear rush
@@ -307,6 +335,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
           eased = 0.6 + (rawT - 0.6) / 0.4 * 0.4
         }
 
+        if (eased < 1) allDone = false
         progresses[i] = eased
         needsProgressUpdate = true
 
@@ -320,6 +349,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
         }
       }
       if (needsProgressUpdate) progressAttr.needsUpdate = true
+      if (allDone) currentAnim = null
 
     } else if (type === 'formText') {
       const { textTargets } = currentAnim
@@ -364,13 +394,14 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     attribute vec3 aTarget;
     attribute float aProgress;
     uniform float uGlobalAlpha;
+    uniform float uPixelRatio;
     varying vec3 vColor;
     varying float vAlpha;
     void main() {
       vec3 pos = mix(position, aTarget, aProgress);
       vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
       gl_Position = projectionMatrix * mvPos;
-      gl_PointSize = max(aSize * (280.0 / -mvPos.z), 1.0);
+      gl_PointSize = max(aSize * (8.0 * uPixelRatio / -mvPos.z), 1.0);
       vColor = aColor;
       vAlpha = uGlobalAlpha;
     }
@@ -428,7 +459,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     const fwMat = new THREE.ShaderMaterial({
       vertexShader: FW_VERT,
       fragmentShader: FW_FRAG,
-      uniforms: { uGlobalAlpha: { value: 0.0 } },
+      uniforms: { uGlobalAlpha: { value: 0.0 }, uPixelRatio: { value: getPixelRatio() } },
       transparent: true,
       depthWrite: false,
     })
@@ -443,7 +474,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
 
     function animateFw() {
       const elapsed = getTime() - startS
-      if (elapsed >= totalDuration) {
+      if (isDisposed || elapsed >= totalDuration) {
         scene.remove(fwPoints)
         fwGeo.dispose()
         fwMat.dispose()
@@ -512,7 +543,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       rsProg[0] = 1 - Math.pow(1 - t, 3)
       rsProgAttr.needsUpdate = true
       rsMat.uniforms.uTime.value = elapsed
-      if (t < 1) {
+      if (!isDisposed && t < 1) {
         requestAnimationFrame(animateReturn)
       } else {
         scene.remove(rsPoints)
@@ -521,6 +552,14 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
       }
     }
     requestAnimationFrame(animateReturn)
+  }
+
+  function dispose(): void {
+    isDisposed = true
+    currentAnim = null
+    scene.remove(points)
+    geometry.dispose()
+    material.dispose()
   }
 
   const handle: StarFieldHandle = {
@@ -532,10 +571,12 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     reset,
     setStarCount,
     setCameraZ(z: number) { camera.position.z = z },
+    getCameraZ() { return camera.position.z },
     tick,
     spawnFirework,
     spawnReturnStar,
     setTimeSource,
+    dispose,
     get onStarIgnited() {
       return handle_onStarIgnited
     },

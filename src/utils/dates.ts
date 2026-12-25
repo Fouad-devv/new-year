@@ -20,12 +20,12 @@ export function isTodayBirthday(birthday: string, today: Date): boolean {
   const parts = birthday.split('-')
   const month = parseInt(parts[1]!, 10)
   const day = parseInt(parts[2]!, 10)
-  return today.getUTCMonth() + 1 === month && today.getUTCDate() === day
+  return today.getMonth() + 1 === month && today.getDate() === day
 }
 
 export function isDecember24To26(today: Date): boolean {
-  const month = today.getUTCMonth() + 1
-  const day = today.getUTCDate()
+  const month = today.getMonth() + 1
+  const day = today.getDate()
   return month === 12 && day >= 24 && day <= 26
 }
 

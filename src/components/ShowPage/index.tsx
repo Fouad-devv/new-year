@@ -639,6 +639,16 @@ export default function ShowPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
+  // Defensive: dispose flower handle if dev shortcut jumped past TREE
+  useEffect(() => {
+    if (currentScene === 'MIDNIGHT' || currentScene === 'MESSAGE' || currentScene === 'RETURN') {
+      if (flowerHandleRef.current) {
+        flowerHandleRef.current.dispose()
+        flowerHandleRef.current = null
+      }
+    }
+  }, [currentScene])
+
   // Scene 6: Midnight (55–67s)
   useEffect(() => {
     if (currentScene !== 'MIDNIGHT') return

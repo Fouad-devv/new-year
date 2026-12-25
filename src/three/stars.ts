@@ -15,6 +15,7 @@ export interface StarFieldHandle {
   tick(time: number, delta: number): void
   spawnFirework(x: number, y: number, z: number, color: string, particleCount?: number): void
   spawnReturnStar(): void
+  setTimeSource(fn: () => number): void
   onStarIgnited: (() => void) | null
 }
 
@@ -125,6 +126,12 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
   let activeCount = 0
   let currentAnim: Animation | null = null
   let handle_onStarIgnited: (() => void) | null = null
+  // Time source injected from ShowPage so animations use audioCtx.currentTime
+  let getTime: () => number = () => 0
+
+  function setTimeSource(fn: () => number): void {
+    getTime = fn
+  }
 
   // Tracks which stars have fired onStarIgnited (across tick calls)
   let ignitedCountRef = 0
@@ -432,10 +439,10 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     const expandDuration = 1.5
     const fadeDuration = 0.5
     const totalDuration = expandDuration + fadeDuration
-    const startMs = performance.now()
+    const startS = getTime()
 
     function animateFw() {
-      const elapsed = (performance.now() - startMs) / 1000
+      const elapsed = getTime() - startS
       if (elapsed >= totalDuration) {
         scene.remove(fwPoints)
         fwGeo.dispose()
@@ -496,16 +503,22 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     scene.add(rsPoints)
 
     const duration = 5.0
-    const startMs = performance.now()
+    const startS = getTime()
 
     function animateReturn() {
-      const elapsed = (performance.now() - startMs) / 1000
+      const elapsed = getTime() - startS
       const t = Math.min(elapsed / duration, 1)
       // cubic ease-out
       rsProg[0] = 1 - Math.pow(1 - t, 3)
       rsProgAttr.needsUpdate = true
       rsMat.uniforms.uTime.value = elapsed
-      if (t < 1) requestAnimationFrame(animateReturn)
+      if (t < 1) {
+        requestAnimationFrame(animateReturn)
+      } else {
+        scene.remove(rsPoints)
+        rsGeo.dispose()
+        rsMat.dispose()
+      }
     }
     requestAnimationFrame(animateReturn)
   }
@@ -522,6 +535,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     tick,
     spawnFirework,
     spawnReturnStar,
+    setTimeSource,
     get onStarIgnited() {
       return handle_onStarIgnited
     },

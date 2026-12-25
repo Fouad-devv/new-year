@@ -91,6 +91,9 @@ const StarField = forwardRef<StarFieldHandle, { className?: string }>(
         spawnReturnStar() {
           handleRef.current?.spawnReturnStar()
         },
+        setTimeSource(fn: () => number) {
+          handleRef.current?.setTimeSource(fn)
+        },
         get onStarIgnited(): (() => void) | null {
           return handleRef.current?.onStarIgnited ?? null
         },

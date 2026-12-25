@@ -14,7 +14,14 @@ function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
   const isBirthday = isTodayBirthday(guest.birthday, today)
   const isChristmasPeriod = isDecember24To26(today)
   const daysUntil = daysUntilBirthday(guest.birthday, today)
-  const age2027 = 2027 - parseInt(guest.birthday.slice(0, 4), 10)
+  const birthYear = parseInt(guest.birthday.slice(0, 4), 10)
+  const birthMonth = parseInt(guest.birthday.slice(5, 7), 10)
+  const birthDay = parseInt(guest.birthday.slice(8, 10), 10)
+  const todayUTCMonth = today.getUTCMonth() + 1
+  const todayUTCDay = today.getUTCDate()
+  const birthdayPassedIn2027 =
+    todayUTCMonth > birthMonth || (todayUTCMonth === birthMonth && todayUTCDay >= birthDay)
+  const age2027 = birthdayPassedIn2027 ? 2027 - birthYear : 2027 - birthYear - 1
   const greeting = isChristmasPeriod
     ? `Merry Christmas and Happy New Year, ${guest.displayName}.`
     : `Happy New Year, ${guest.displayName}.`
@@ -274,6 +281,8 @@ export default function ShowPage({
     setNameWatermarkOpacity(0)
     setLiveText('Midnight.')
 
+    starFieldRef.current?.setTimeSource(() => audioCtx.currentTime)
+
     if (reducedMotion) {
       setMidnightYear('2026')
       setMidnightYearOpacity(1)
@@ -402,6 +411,7 @@ export default function ShowPage({
     const reducedMotion = reducedMotionRef.current
 
     if (!reducedMotion) {
+      starFieldRef.current?.setTimeSource(() => audioCtx.currentTime)
       starFieldRef.current?.fallAsSnow()
       starFieldRef.current?.spawnReturnStar()
     }

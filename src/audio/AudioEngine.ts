@@ -122,10 +122,10 @@ export class AudioEngine implements AudioEngineInterface {
       node.connect(this.masterGain)
     }
 
-    // Full chord pads
+    // Full chord pads — short duration so they self-terminate before message() at ~t=27s
     const chordFreqs = [98, 196, 294, 392]
     for (const freq of chordFreqs) {
-      const node = pad(ctx, freq, when, 7, 0.25)
+      const node = pad(ctx, freq, when, 2.5, 0.25)
       node.connect(this.masterGain)
     }
   }

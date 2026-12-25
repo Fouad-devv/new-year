@@ -26,7 +26,7 @@ const StarField = forwardRef<StarFieldHandle, { className?: string }>(
         if (disposed || !canvasRef.current) return undefined
 
         const { renderer, scene, camera, dispose: disposeScene } = createScene(canvasRef.current)
-        const starHandle = createStars(scene)
+        const starHandle = createStars(scene, camera)
         handleRef.current = starHandle
 
         let lastTime = 0
@@ -78,6 +78,9 @@ const StarField = forwardRef<StarFieldHandle, { className?: string }>(
         },
         setStarCount(n: number) {
           handleRef.current?.setStarCount(n)
+        },
+        setCameraZ(z: number) {
+          handleRef.current?.setCameraZ(z)
         },
         tick(t: number, d: number) {
           handleRef.current?.tick(t, d)

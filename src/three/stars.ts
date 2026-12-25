@@ -11,6 +11,7 @@ export interface StarFieldHandle {
   fallAsSnow(): void
   reset(): void
   setStarCount(n: number): void
+  setCameraZ(z: number): void
   tick(time: number, delta: number): void
   onStarIgnited: (() => void) | null
 }
@@ -47,7 +48,7 @@ interface Animation {
   ignitedFlags?: Uint8Array
 }
 
-export function createStars(scene: THREE.Scene): StarFieldHandle {
+export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera): StarFieldHandle {
   // Allocate all buffers up front
   const positions = new Float32Array(MAX_STARS * 3)
   const targets = new Float32Array(MAX_STARS * 3)
@@ -359,6 +360,7 @@ export function createStars(scene: THREE.Scene): StarFieldHandle {
     fallAsSnow,
     reset,
     setStarCount,
+    setCameraZ(z: number) { camera.position.z = z },
     tick,
     get onStarIgnited() {
       return handle_onStarIgnited

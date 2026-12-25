@@ -40,7 +40,6 @@ export default function ShowPage({
   // Scene 2 visual state
   const [scene2Opacity, setScene2Opacity] = useState(0)
   const [dayCounter, setDayCounter] = useState(0)
-  const [sceneScale, setSceneScale] = useState(1)
 
   // Scene 3 visual state
   const [nameWatermarkOpacity, setNameWatermarkOpacity] = useState(0)
@@ -52,6 +51,14 @@ export default function ShowPage({
   const contentRef = useRef<HTMLDivElement>(null)
   const starFieldRef = useRef<StarFieldHandle>(null)
   const audioEngineRef = useRef<AudioEngineInterface | null>(null)
+
+  // Computed once at mount; preference doesn't change mid-session
+  const reducedMotionRef = useRef(window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+
+  // Derived from prop — stable, no state needed
+  const isArabicName = /[؀-ۿ]/.test(guest.displayName)
+  const nameFontFamily = isArabicName ? FONT_FALLBACK : FONT_PRIMARY
+  const nameFontSize = Math.max(48, Math.min(64, 64 - Math.max(0, guest.displayName.length - 12) * 2))
 
   void contentRef
 
@@ -116,7 +123,7 @@ export default function ShowPage({
     if (currentScene !== 'YOUR_DAYS') return
 
     const days = daysAlive(guest.birthday, new Date())
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const reducedMotion = reducedMotionRef.current
     const igniteDuration = reducedMotion ? 0.1 : 9
 
     setScene2Opacity(1)
@@ -129,14 +136,16 @@ export default function ShowPage({
 
     audioEngineRef.current?.startPads()
 
-    // Counter animation: 0 → days over igniteDuration seconds
-    const animMs = reducedMotion ? 100 : 9000
-    const counterStart = performance.now()
+    // Capture scene entry time from AudioContext — survives tab-hidden pauses
+    const sceneEntryAudioTime = audioCtx.currentTime
+    const sceneDurationS = 9
     let counterRaf = 0
+    let cameraRaf = 0
 
+    // Counter: 0 → days driven by audioCtx time so it pauses when tab is hidden
     function animateCounter() {
-      const elapsed = performance.now() - counterStart
-      const t = Math.min(elapsed / animMs, 1)
+      const elapsed = audioCtx.currentTime - sceneEntryAudioTime
+      const t = Math.min(elapsed / sceneDurationS, 1)
       setDayCounter(Math.round(t * days))
       if (t < 1) {
         counterRaf = requestAnimationFrame(animateCounter)
@@ -146,24 +155,20 @@ export default function ShowPage({
     }
     counterRaf = requestAnimationFrame(animateCounter)
 
-    // Visual pull-back: scale 1 → 1.05 over 9s
-    const scaleStart = performance.now()
-    const scaleMs = 9000
-    let scaleRaf = 0
-
-    function animateScale() {
-      const elapsed = performance.now() - scaleStart
-      const t = Math.min(elapsed / scaleMs, 1)
-      setSceneScale(1 + t * 0.05)
+    // Camera pull-back: z 5 → 8 over 9s, driven by audioCtx time
+    function animateCamera() {
+      const elapsed = audioCtx.currentTime - sceneEntryAudioTime
+      const t = Math.min(elapsed / sceneDurationS, 1)
+      starFieldRef.current?.setCameraZ(5 + t * 3)
       if (t < 1) {
-        scaleRaf = requestAnimationFrame(animateScale)
+        cameraRaf = requestAnimationFrame(animateCamera)
       }
     }
-    scaleRaf = requestAnimationFrame(animateScale)
+    cameraRaf = requestAnimationFrame(animateCamera)
 
     return () => {
       cancelAnimationFrame(counterRaf)
-      cancelAnimationFrame(scaleRaf)
+      cancelAnimationFrame(cameraRaf)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
@@ -175,17 +180,14 @@ export default function ShowPage({
     setScene2Opacity(0)
     setLiveText(guest.displayName)
 
-    const isArabic = /[؀-ۿ]/.test(guest.displayName)
-    const fontFamily = isArabic ? FONT_FALLBACK : FONT_PRIMARY
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
+    const reducedMotion = reducedMotionRef.current
     let swirlRaf = 0
     let disposed = false
 
     async function run() {
       const positions = await textToStarPositions(
         guest.displayName,
-        fontFamily,
+        nameFontFamily,
         window.innerWidth,
         window.innerHeight,
       )
@@ -258,7 +260,9 @@ export default function ShowPage({
     })
   }
 
-  const nameFontSize = Math.max(48, Math.min(64, 64 - Math.max(0, guest.displayName.length - 12) * 2))
+  const bgTransition = reducedMotionRef.current
+    ? 'opacity 0.5s'
+    : 'opacity 0.5s, background-color 2s ease'
 
   return (
     <div
@@ -266,7 +270,7 @@ export default function ShowPage({
         position: 'fixed',
         inset: 0,
         opacity: skipping ? 0 : 1,
-        transition: 'opacity 0.5s, background-color 2s ease',
+        transition: bgTransition,
         backgroundColor: bgDark ? '#000000' : '#0a1628',
       }}
     >
@@ -291,11 +295,7 @@ export default function ShowPage({
       />
 
       {/* Scene content overlay */}
-      <div
-        ref={contentRef}
-        className={styles.sceneLayer}
-        style={{ transform: `scale(${sceneScale})` }}
-      >
+      <div ref={contentRef} className={styles.sceneLayer}>
         {/* Scene 2: "Every star here is a day you've lived." */}
         <div
           className={styles.sceneText}
@@ -316,7 +316,11 @@ export default function ShowPage({
         {/* Scene 3: name watermark (accessibility fallback + subtle visual) */}
         <div
           className={styles.nameWatermark}
-          style={{ fontSize: `${nameFontSize}px`, opacity: nameWatermarkOpacity }}
+          style={{
+            fontSize: `${nameFontSize}px`,
+            opacity: nameWatermarkOpacity,
+            fontFamily: nameFontFamily,
+          }}
         >
           {guest.displayName}
         </div>

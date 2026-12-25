@@ -68,3 +68,10 @@
   white-space: nowrap;
   transition: opacity 2s ease;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .loginSnapshot,
+  .starGlowFading {
+    transition: none;
+  }
+}

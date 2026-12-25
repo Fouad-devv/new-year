@@ -429,15 +429,17 @@ export default function ShowPage({
       if (disposed) return
       starFieldRef.current?.setNameGradient(true)
 
-      const namePositions = starFieldRef.current?.getNameStarPositions() ?? []
-      if (namePositions.length > 0) {
-        const ctx3d = starFieldRef.current?.getScene()
-        if (ctx3d) {
-          import('../../three/sparkles').then(({ createSparkles }) => {
-            if (!disposed) {
-              sparklesRef.current = createSparkles(ctx3d.scene, namePositions)
-            }
-          }).catch(() => {})
+      if (!reducedMotion) {
+        const namePositions = starFieldRef.current?.getNameStarPositions() ?? []
+        if (namePositions.length > 0) {
+          const ctx3d = starFieldRef.current?.getScene()
+          if (ctx3d) {
+            import('../../three/sparkles').then(({ createSparkles }) => {
+              if (!disposed) {
+                sparklesRef.current = createSparkles(ctx3d.scene, namePositions)
+              }
+            }).catch(console.warn)
+          }
         }
       }
     }, 2000)

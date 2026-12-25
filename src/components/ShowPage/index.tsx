@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { SCENES, FONT_PRIMARY, FONT_FALLBACK, COPY, COLORS } from '../../config'
 import type { AudioEngineInterface, DecryptedGuest, SceneName } from '../../types'
+import { AudioEngine } from '../../audio/AudioEngine'
 import { daysAlive, isTodayBirthday, isDecember24To26, daysUntilBirthday } from '../../utils/dates'
 import { textToStarPositions } from '../../three/textToStars'
 import { LiveRegion } from './LiveRegion'
@@ -125,6 +126,7 @@ export default function ShowPage({
 
   // Mount: start the rAF timeline
   useEffect(() => {
+    audioEngineRef.current = new AudioEngine(audioCtx)
     startOffsetRef.current = audioCtx.currentTime
     startLoop()
     return () => {

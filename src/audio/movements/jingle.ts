@@ -73,6 +73,35 @@ export function startJingle(
 ): () => void {
   let running = true
   const timeouts: ReturnType<typeof setTimeout>[] = []
+  const stringOscs: OscillatorNode[] = []
+  const stringGains: GainNode[] = []
+
+  // --- String layer: 3 detuned sawtooth oscillators, brighter cutoff ---
+  const STRING_FREQS = [392, 494, 587] as const // G4, B4, D5
+  for (let i = 0; i < STRING_FREQS.length; i++) {
+    const freq = STRING_FREQS[i]!
+    const osc = ctx.createOscillator()
+    const filter = ctx.createBiquadFilter()
+    const gainNode = ctx.createGain()
+
+    osc.type = 'sawtooth'
+    osc.frequency.value = freq
+    osc.detune.value = (i - 1) * 4
+
+    filter.type = 'lowpass'
+    filter.frequency.value = 2200
+
+    gainNode.gain.setValueAtTime(0, ctx.currentTime)
+    gainNode.gain.linearRampToValueAtTime(0.04, ctx.currentTime + 0.4)
+
+    osc.connect(filter)
+    filter.connect(gainNode)
+    gainNode.connect(out)
+
+    osc.start()
+    stringOscs.push(osc)
+    stringGains.push(gainNode)
+  }
 
   // Pattern: 2 beats = 1.0s
   // Beat 1: bass + bell figure starts
@@ -115,5 +144,13 @@ export function startJingle(
   return () => {
     running = false
     for (const t of timeouts) clearTimeout(t)
+    for (const g of stringGains) {
+      g.gain.cancelScheduledValues(ctx.currentTime)
+      g.gain.setValueAtTime(g.gain.value, ctx.currentTime)
+      g.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.2)
+    }
+    for (const osc of stringOscs) {
+      try { osc.stop(ctx.currentTime + 0.25) } catch { /* ok */ }
+    }
   }
 }

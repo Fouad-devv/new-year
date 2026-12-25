@@ -21,6 +21,9 @@ export class AudioEngine implements AudioEngineInterface {
   private readonly muteGain: GainNode
   private readonly reverb: ConvolverNode
   private readonly compressor: DynamicsCompressorNode
+  private readonly stereoPanner: StereoPannerNode
+  private readonly panLFO: OscillatorNode
+  private readonly panDepth: GainNode
   private readonly movementGains: Readonly<Record<MovementName, GainNode>>
 
   private padOscillators: OscillatorNode[] = []
@@ -31,9 +34,9 @@ export class AudioEngine implements AudioEngineInterface {
   constructor(ctx: AudioContext) {
     this.ctx = ctx
 
-    // Signal chain: instruments → masterGain → compressor → muteGain → destination
+    // Signal chain: instruments → masterGain → compressor → muteGain → stereoPanner → destination
     this.compressor = ctx.createDynamicsCompressor()
-    this.compressor.threshold.value = -6
+    this.compressor.threshold.value = -3
     this.compressor.ratio.value = 8
     this.compressor.knee.value = 3
 
@@ -41,9 +44,21 @@ export class AudioEngine implements AudioEngineInterface {
     this.masterGain = ctx.createGain()
     this.masterGain.gain.value = 0.3
 
+    // Stereo panner with slow LFO (0.1 Hz, ±0.3 depth)
+    this.stereoPanner = ctx.createStereoPanner()
+    this.panLFO = ctx.createOscillator()
+    this.panDepth = ctx.createGain()
+    this.panLFO.type = 'sine'
+    this.panLFO.frequency.value = 0.1
+    this.panDepth.gain.value = 0.3
+    this.panLFO.connect(this.panDepth)
+    this.panDepth.connect(this.stereoPanner.pan)
+    this.panLFO.start()
+
     this.masterGain.connect(this.compressor)
     this.compressor.connect(this.muteGain)
-    this.muteGain.connect(ctx.destination)
+    this.muteGain.connect(this.stereoPanner)
+    this.stereoPanner.connect(ctx.destination)
 
     // Reverb — 1.5s synthetic impulse, feeds back into masterGain
     this.reverb = createReverb(ctx, 1.5)
@@ -272,6 +287,7 @@ export class AudioEngine implements AudioEngineInterface {
   }
 
   transitionTo(name: MovementName, fadeMs = 800): void {
+    if (this.currentMovement === name) return
     this.resume()
     const fadeS = fadeMs / 1000
     const now = this.ctx.currentTime
@@ -331,6 +347,9 @@ export class AudioEngine implements AudioEngineInterface {
       try { osc.stop() } catch { /* ok */ }
     }
     this.clearMelody()
+    try { this.panLFO.stop() } catch { /* ok */ }
+    try { this.panDepth.disconnect() } catch { /* ok */ }
+    try { this.stereoPanner.disconnect() } catch { /* ok */ }
     try { this.masterGain.disconnect() } catch { /* ok */ }
   }
 }

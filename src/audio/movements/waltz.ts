@@ -57,9 +57,31 @@ export function startWaltz(
     lfoOscs.push(lfo)
   }
 
+  // --- Horn accent: square osc at G3 on beat 1 of each bar ---
+  function playHorn(when: number): void {
+    const osc = ctx.createOscillator()
+    const filter = ctx.createBiquadFilter()
+    const gain = ctx.createGain()
+    osc.type = 'square'
+    osc.frequency.value = 196 // G3
+    filter.type = 'lowpass'
+    filter.frequency.value = 600
+    gain.gain.setValueAtTime(0, when)
+    gain.gain.linearRampToValueAtTime(0.08, when + 0.05)
+    gain.gain.exponentialRampToValueAtTime(0.001, when + 0.4)
+    osc.connect(filter)
+    filter.connect(gain)
+    gain.connect(out)
+    osc.start(when)
+    osc.stop(when + 0.45)
+  }
+
   // --- Harp arpeggio loop ---
   function scheduleBar(barStart: number): void {
     if (!running) return
+
+    // Horn on beat 1
+    if (barStart >= ctx.currentTime - 0.1) playHorn(barStart)
 
     for (let beat = 0; beat < WALTZ_PATTERN.length; beat++) {
       const { freq, gain } = WALTZ_PATTERN[beat]!

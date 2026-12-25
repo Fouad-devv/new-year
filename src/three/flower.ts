@@ -349,7 +349,7 @@ export function createFlower(
           entry.mesh.position.x =
             entry.initX + (Math.cos(entry.angle + t * 1.2) * SPIRAL_RADIUS - entry.initX) * t
           entry.mesh.position.y = entry.initY + 2 * t
-          entry.mesh.position.z = Math.sin(entry.angle + t * 1.2) * SPIRAL_RADIUS * t
+          entry.mesh.position.z = Math.sin(entry.angle + t * 1.2) * SPIRAL_RADIUS
         } else if (windSpiralElapsed < 4) {
           const fadeT = windSpiralElapsed - 3
           ;(petalMaterials[j] as THREE.MeshStandardMaterial).opacity =

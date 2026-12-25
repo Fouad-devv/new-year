@@ -2,6 +2,7 @@ import * as THREE from 'three'
 
 export interface AuroraHandle {
   tick(elapsed: number): void
+  startFadeOut(durationSecs?: number): void
   dispose(): void
 }
 
@@ -51,16 +52,16 @@ interface RibbonConfig {
 
 export function createAurora(scene: THREE.Scene): AuroraHandle {
   const configs: RibbonConfig[] = [
-    { color: new THREE.Color('#3DF2B0'), z: -18, x: -3, driftSpeed: 0.02 },
-    { color: new THREE.Color('#37C8F5'), z: -20, x:  0, driftSpeed: 0.03 },
-    { color: new THREE.Color('#A06BFF'), z: -22, x:  3, driftSpeed: 0.04 },
+    { color: new THREE.Color('#3DF2B0'), z: -15, x: -3, driftSpeed: 0.02 },
+    { color: new THREE.Color('#37C8F5'), z: -17, x:  0, driftSpeed: 0.03 },
+    { color: new THREE.Color('#A06BFF'), z: -20, x:  3, driftSpeed: 0.04 },
   ]
 
   const meshes: THREE.Mesh[] = []
   const materials: THREE.ShaderMaterial[] = []
 
   for (const cfg of configs) {
-    const geo = new THREE.PlaneGeometry(2, 8, 10, 20)
+    const geo = new THREE.PlaneGeometry(0.8, 8, 10, 20)
 
     const mat = new THREE.ShaderMaterial({
       vertexShader: AURORA_VERT,
@@ -86,9 +87,19 @@ export function createAurora(scene: THREE.Scene): AuroraHandle {
   }
 
   let disposed = false
+  let fadeOutStart = -1
+  let fadeOutDuration = 2
+
+  function startFadeOut(durationSecs = 2): void {
+    if (fadeOutStart >= 0) return
+    fadeOutStart = -999
+    fadeOutDuration = durationSecs
+  }
 
   function tick(elapsed: number): void {
     if (disposed) return
+
+    if (fadeOutStart === -999) fadeOutStart = elapsed
 
     for (let i = 0; i < configs.length; i++) {
       const mat = materials[i]
@@ -96,13 +107,14 @@ export function createAurora(scene: THREE.Scene): AuroraHandle {
       const mesh = meshes[i]
       if (!mat || !cfg || !mesh) continue
 
-      // Update time uniform for vertex wave
       mat.uniforms.uTime.value = elapsed
 
-      // Fade in over 3 s — alpha 0 → 0.6
-      mat.uniforms.uAlpha.value = Math.min(elapsed / 3, 1) * 0.6
+      const fadeIn = Math.min(elapsed / 3, 1) * 0.6
+      const fadeOut = fadeOutStart >= 0
+        ? Math.max(0, 1 - (elapsed - fadeOutStart) / fadeOutDuration)
+        : 1
+      mat.uniforms.uAlpha.value = fadeIn * fadeOut
 
-      // Slow horizontal drift
       mesh.position.x = cfg.x + elapsed * cfg.driftSpeed
     }
   }
@@ -124,5 +136,5 @@ export function createAurora(scene: THREE.Scene): AuroraHandle {
     materials.length = 0
   }
 
-  return { tick, dispose }
+  return { tick, startFadeOut, dispose }
 }

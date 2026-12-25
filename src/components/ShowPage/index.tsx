@@ -312,12 +312,13 @@ export default function ShowPage({
     audioEngineRef.current?.startPads()
 
     // Aurora ribbons — load lazily so Three.js is already warm by t=5s
+    let auroraImportCancelled = false
     if (!reducedMotion) {
       import('../../three/aurora').then(({ createAurora }) => {
+        if (auroraImportCancelled) return  // scene exited before chunk resolved
         const ctx3d = starFieldRef.current?.getScene()
         if (!ctx3d) return
-        const aurora = createAurora(ctx3d.scene)
-        auroraRef.current = aurora
+        auroraRef.current = createAurora(ctx3d.scene)
       }).catch(() => { /* aurora is non-critical */ })
     }
 
@@ -354,10 +355,10 @@ export default function ShowPage({
     cameraRaf = requestAnimationFrame(animateCamera)
 
     return () => {
+      auroraImportCancelled = true
       cancelAnimationFrame(counterRaf)
       cancelAnimationFrame(cameraRaf)
-      auroraRef.current?.dispose()
-      auroraRef.current = null
+      // Aurora persists into scene 3 — not disposed here
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
@@ -438,12 +439,13 @@ export default function ShowPage({
       }
     }, 2000)
 
-    // Ongoing rAF: tick gradient and sparkles
+    // Ongoing rAF: tick gradient, sparkles, and aurora (which persists from scene 2)
     function animateGradient() {
       if (disposed) return
       const elapsed = audioCtx.currentTime - sceneEntry
       starFieldRef.current?.tickGradient(elapsed)
       sparklesRef.current?.tick(elapsed)
+      auroraRef.current?.tick(elapsed)
       gradRaf = requestAnimationFrame(animateGradient)
     }
     gradRaf = requestAnimationFrame(animateGradient)
@@ -456,6 +458,8 @@ export default function ShowPage({
       starFieldRef.current?.setNameGradient(false)
       sparklesRef.current?.dispose()
       sparklesRef.current = null
+      // Begin aurora fade-out; it will be disposed when FLOWER scene exits
+      auroraRef.current?.startFadeOut(2)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
@@ -465,6 +469,10 @@ export default function ShowPage({
     if (currentScene !== 'FLOWER') return
     setScene2Opacity(0)
     setLiveText('A flower blooms.')
+    return () => {
+      auroraRef.current?.dispose()
+      auroraRef.current = null
+    }
   }, [currentScene])
 
   // Scene 5: Tree (40–55s) — stub

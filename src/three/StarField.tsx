@@ -71,6 +71,8 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
 
       init().then((c) => {
         if (c) cleanupFn = c
+      }).catch(() => {
+        onNoWebGL?.()
       })
 
       return () => {

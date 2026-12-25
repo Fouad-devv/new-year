@@ -84,10 +84,10 @@ export function createFireworks(scene: THREE.Scene): FireworksHandle {
 
   const geom = new THREE.BufferGeometry()
 
-  const posAttr   = new THREE.Float32BufferAttribute(posArr, 3)
-  const colAttr   = new THREE.Float32BufferAttribute(colArr, 3)
-  const sizeAttr  = new THREE.Float32BufferAttribute(sizeArr, 1)
-  const alphaAttr = new THREE.Float32BufferAttribute(alphaArr, 1)
+  const posAttr   = new THREE.BufferAttribute(posArr, 3)
+  const colAttr   = new THREE.BufferAttribute(colArr, 3)
+  const sizeAttr  = new THREE.BufferAttribute(sizeArr, 1)
+  const alphaAttr = new THREE.BufferAttribute(alphaArr, 1)
 
   posAttr.setUsage(THREE.DynamicDrawUsage)
   colAttr.setUsage(THREE.DynamicDrawUsage)
@@ -205,7 +205,7 @@ export function createFireworks(scene: THREE.Scene): FireworksHandle {
     lineArr[3] = bx; lineArr[4] = startY; lineArr[5] = bz
 
     const lineGeom = new THREE.BufferGeometry()
-    const lineAttr = new THREE.Float32BufferAttribute(lineArr, 3)
+    const lineAttr = new THREE.BufferAttribute(lineArr, 3)
     lineAttr.setUsage(THREE.DynamicDrawUsage)
     lineGeom.setAttribute('position', lineAttr)
 

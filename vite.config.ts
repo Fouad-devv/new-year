@@ -2,10 +2,13 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
   assetsInclude: ['**/*.glsl'],
+  base: './',
+  build: {
+    target: ['chrome90', 'safari15', 'firefox90'],
+  },
   test: {
     environment: 'jsdom',
     globals: true,

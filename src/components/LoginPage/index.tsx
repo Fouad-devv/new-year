@@ -9,7 +9,7 @@ import { Snow } from './Snow'
 import styles from './LoginPage.module.css'
 
 interface LoginPageProps {
-  onGuestFound: (guest: DecryptedGuest, audioCtx: AudioContext) => void
+  onGuestFound: (guest: DecryptedGuest, audioCtx: AudioContext, starNDC: { x: number; y: number }) => void
   state: 'idle' | 'looking' | 'error'
 }
 
@@ -22,6 +22,7 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
   const mmRef = useRef('')
   const yyyyRef = useRef('')
   const audioCtxRef = useRef<AudioContext | null>(null)
+  const starRef = useRef<HTMLDivElement>(null)
 
   // Use prop state to drive flicker when parent signals error
   const effectiveState = localState !== 'idle' ? localState : state
@@ -72,7 +73,12 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
     setLocalState('looking')
     lookupGuest(name, birthday).then(guest => {
       if (guest) {
-        onGuestFound(guest, audioCtxRef.current!)
+        const rect = starRef.current?.getBoundingClientRect()
+        const starNDC = rect ? {
+          x: (rect.left + rect.width / 2) / window.innerWidth * 2 - 1,
+          y: -((rect.top + rect.height / 2) / window.innerHeight * 2 - 1),
+        } : { x: 0, y: 0 }
+        onGuestFound(guest, audioCtxRef.current!, starNDC)
       } else {
         setLocalState('error')
       }
@@ -88,6 +94,7 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
       <Snow />
       <div className={styles.formWrapper}>
         <StarGlow
+          ref={starRef}
           flicker={flickering}
           onFlickerDone={() => setFlickering(false)}
         />

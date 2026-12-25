@@ -84,8 +84,6 @@ export function createTree(
 
   const needleGeo = new THREE.BoxGeometry(0.02, 0.15, 0.02)
   const needleMat = new THREE.MeshStandardMaterial({
-    color: 0xFFFFFF,
-    vertexColors: true,
     roughness: 0.9,
   })
   const needleInstances: THREE.InstancedMesh[] = []

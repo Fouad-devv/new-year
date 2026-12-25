@@ -55,11 +55,7 @@ export async function textToStarPositions(
 
   // 6. Get pixel data
   let imageData: ImageData
-  if (canvas instanceof OffscreenCanvas) {
-    imageData = ctx.getImageData(0, 0, width, height)
-  } else {
-    imageData = (ctx as CanvasRenderingContext2D).getImageData(0, 0, width, height)
-  }
+  imageData = (ctx as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D).getImageData(0, 0, width, height)
 
   const data = imageData.data
   const aspectRatio = width / height

@@ -70,10 +70,12 @@ export default function ShowPage({
   guest,
   audioCtx,
   onDone,
+  loginStarNDC,
 }: {
   guest: DecryptedGuest
   audioCtx: AudioContext
   onDone: () => void
+  loginStarNDC?: { x: number; y: number }
 }) {
   // Quality — state so changes propagate to StarField prop
   const [quality, setQuality] = useState<Quality>(() => detectQuality())
@@ -100,6 +102,7 @@ export default function ShowPage({
 
   const [currentScene, setCurrentScene] = useState<SceneName>('SHOOTING_STAR')
   const [muted, setMuted] = useState(false)
+  const mutedRef = useRef(false)
   const [skipping, setSkipping] = useState(false)
   const [liveText, setLiveText] = useState('')
   const [noWebGL, setNoWebGL] = useState(false)
@@ -138,8 +141,6 @@ export default function ShowPage({
   // Scene 8 visual state
   const [returnOverlayOpacity, setReturnOverlayOpacity] = useState(0)
 
-  // Ref to the transitional star glow div; measured on mount for return-star target
-  const starGlowRef = useRef<HTMLDivElement>(null)
   const loginStarNDCRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
 
   // Canvas overlay — starts opaque, fades out as scene 1 fires onOpacity
@@ -211,16 +212,8 @@ export default function ShowPage({
 
   // Mount: start the rAF timeline
   useEffect(() => {
-    // Capture login star screen position for the return-star animation
-    const rect = starGlowRef.current?.getBoundingClientRect()
-    if (rect) {
-      const cx = rect.left + rect.width / 2
-      const cy = rect.top + rect.height / 2
-      loginStarNDCRef.current = {
-        x: (cx / window.innerWidth) * 2 - 1,
-        y: -(( cy / window.innerHeight) * 2 - 1),
-      }
-    }
+    // Use the NDC measured from LoginPage on submit
+    loginStarNDCRef.current = loginStarNDC ?? { x: 0, y: 0 }
 
     // Preload Three.js chunks so they're ready by t=5s
     import('../../three/stars').catch(() => {})
@@ -296,20 +289,28 @@ export default function ShowPage({
     if (!reducedMotion) {
       import('../../three/scene1').then(({ createScene1 }) => {
         if (scene1Disposed) return
-        const threeObjects = starFieldRef.current?.getScene()
-        if (!threeObjects) {
-          // WebGL not available — still fade in canvas overlay
-          handleOpacity(1)
-          return
+
+        function tryStart(retriesLeft: number) {
+          if (scene1Disposed) return
+          const threeObjects = starFieldRef.current?.getScene()
+          if (!threeObjects) {
+            if (retriesLeft > 0) {
+              requestAnimationFrame(() => tryStart(retriesLeft - 1))
+            } else {
+              handleOpacity(1) // fallback after ~1s
+            }
+            return
+          }
+          const { scene, camera, renderer } = threeObjects
+          const handle = createScene1(scene, camera, renderer, {
+            onOpacity: handleOpacity,
+            onLanding: () => { audioEngineRef.current?.chime() },
+            reducedMotion: false,
+          })
+          scene1Handle = handle
+          handle.start(loginStarNDCRef.current)
         }
-        const { scene, camera, renderer } = threeObjects
-        const handle = createScene1(scene, camera, renderer, {
-          onOpacity: handleOpacity,
-          onLanding: () => { audioEngineRef.current?.chime() },
-          reducedMotion: false,
-        })
-        scene1Handle = handle
-        handle.start(loginStarNDCRef.current)
+        tryStart(60)
       }).catch(() => {
         // Import failed — snap overlay away
         handleOpacity(1)
@@ -333,6 +334,7 @@ export default function ShowPage({
     return () => {
       scene1Disposed = true
       scene1Handle?.dispose()
+      handleOpacity(1)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
@@ -515,6 +517,9 @@ export default function ShowPage({
   useEffect(() => {
     if (currentScene !== 'FLOWER') return
 
+    // Clear the star-name from scene 3
+    starFieldRef.current?.reset()
+
     setScene2Opacity(0)
     setLiveText('One petal for every year of you.')
 
@@ -536,7 +541,10 @@ export default function ShowPage({
 
     if (!reducedMotion) {
       // Camera Z scaled for portrait screens so the full flower fits
-      const flowerCamZ = Math.max(1.5, 5 * window.innerWidth / window.innerHeight)
+      const aspect = window.innerWidth / window.innerHeight
+      const flowerCamZ = aspect < 1
+        ? Math.max(5, 5 / aspect)   // portrait: increase z so flower fits
+        : 5                           // landscape: default
       starFieldRef.current?.setCameraZ(flowerCamZ)
 
       import('../../three/flower').then(({ createFlower }) => {
@@ -789,7 +797,7 @@ export default function ShowPage({
       // "2027" burst at elapsed 9
       if (!midnightFired && elapsed >= 9) {
         midnightFired = true
-        audioEngineRef.current?.setMute(false)
+        if (!mutedRef.current) audioEngineRef.current?.setMute(false)
         audioEngineRef.current?.midnight()
         setCountdownNum('')
         setCountdownOpacity(0)
@@ -979,6 +987,8 @@ export default function ShowPage({
 
     if (!reducedMotion) {
       starFieldRef.current?.setTimeSource(() => audioCtx.currentTime)
+      // Restore star count so fallAsSnow has particles to work with
+      starFieldRef.current?.setStarCount(maxStars)
       starFieldRef.current?.fallAsSnow()
     } else {
       setReturnOverlayOpacity(1)
@@ -1062,6 +1072,7 @@ export default function ShowPage({
   function handleMute() {
     setMuted(prev => {
       const next = !prev
+      mutedRef.current = next
       audioEngineRef.current?.setMute(next)
       return next
     })
@@ -1175,9 +1186,8 @@ export default function ShowPage({
         aria-hidden="true"
       />
 
-      {/* Star glow that shrinks in scene 1; also measured for return-star target */}
+      {/* Star glow that shrinks in scene 1 */}
       <div
-        ref={starGlowRef}
         className={
           starGlowDismissed
             ? `${styles.starGlowFading} ${styles.starGlowFadingDismissed}`

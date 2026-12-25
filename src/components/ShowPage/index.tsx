@@ -120,6 +120,9 @@ export default function ShowPage({
   const starGlowRef = useRef<HTMLDivElement>(null)
   const loginStarNDCRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
 
+  // Canvas overlay — starts opaque, fades out as scene 1 fires onOpacity
+  const canvasOverlayRef = useRef<HTMLDivElement>(null)
+
   const rafRef = useRef<number>(0)
   const startOffsetRef = useRef<number>(audioCtx.currentTime)
   const enteredScenesRef = useRef<Set<SceneName>>(new Set())
@@ -225,7 +228,64 @@ export default function ShowPage({
     setLoginSnapshotOpacity(0)
     setStarGlowDismissed(true)
     setLiveText('Lights out')
-    audioEngineRef.current?.startMusicBox()
+    audioEngineRef.current?.startMovement('sugarPlum')
+
+    // Make canvas overlay opaque so Three.js fades in (not visible until scene1 animates it)
+    if (canvasOverlayRef.current) canvasOverlayRef.current.style.opacity = '1'
+
+    const reducedMotion = reducedMotionRef.current
+    let scene1Disposed = false
+    let scene1Handle: { dispose(): void } | null = null
+
+    // onOpacity callback: 0→1 makes the overlay transparent (1→0)
+    function handleOpacity(v: number): void {
+      if (canvasOverlayRef.current) {
+        canvasOverlayRef.current.style.opacity = String(1 - v)
+      }
+    }
+
+    if (!reducedMotion) {
+      import('../../three/scene1').then(({ createScene1 }) => {
+        if (scene1Disposed) return
+        const threeObjects = starFieldRef.current?.getScene()
+        if (!threeObjects) {
+          // WebGL not available — still fade in canvas overlay
+          handleOpacity(1)
+          return
+        }
+        const { scene, camera, renderer } = threeObjects
+        const handle = createScene1(scene, camera, renderer, {
+          onOpacity: handleOpacity,
+          onLanding: () => { audioEngineRef.current?.chime() },
+          reducedMotion: false,
+        })
+        scene1Handle = handle
+        handle.start(loginStarNDCRef.current)
+      }).catch(() => {
+        // Import failed — snap overlay away
+        handleOpacity(1)
+      })
+    } else {
+      // Reduced motion: fade canvas in quickly over 1 s via rAF
+      const fadeStart = performance.now()
+      const fadeDuration = 1000
+      let fadeRaf = 0
+      function fadeInCanvas() {
+        const t = Math.min((performance.now() - fadeStart) / fadeDuration, 1)
+        handleOpacity(t)
+        if (t < 1 && !scene1Disposed) {
+          fadeRaf = requestAnimationFrame(fadeInCanvas)
+        }
+      }
+      fadeRaf = requestAnimationFrame(fadeInCanvas)
+      scene1Handle = { dispose() { cancelAnimationFrame(fadeRaf) } }
+    }
+
+    return () => {
+      scene1Disposed = true
+      scene1Handle?.dispose()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene])
 
   // Scene 2: Your Days (5–16s)
@@ -597,6 +657,19 @@ export default function ShowPage({
       ) : (
         <StarField ref={starFieldRef} quality={qualityRef.current} onNoWebGL={() => setNoWebGL(true)} />
       )}
+
+      {/* Canvas overlay — set opaque by scene 1 useEffect, then faded out by onOpacity 0→1 */}
+      <div
+        ref={canvasOverlayRef}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: '#0B1033',
+          opacity: 0,
+          pointerEvents: 'none',
+        }}
+        aria-hidden="true"
+      />
 
       {/* Login page look that fades out in scene 1 */}
       <div

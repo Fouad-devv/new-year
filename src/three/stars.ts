@@ -18,6 +18,7 @@ export interface StarFieldHandle {
   spawnFirework(x: number, y: number, z: number, color: string, particleCount?: number): void
   spawnReturnStar(fromNDC: { x: number; y: number }, toNDC: { x: number; y: number }): void
   setTimeSource(fn: () => number): void
+  getScene(): { scene: THREE.Scene; camera: THREE.PerspectiveCamera } | null
   dispose(): void
   onStarIgnited: (() => void) | null
 }
@@ -633,6 +634,7 @@ export function createStars(scene: THREE.Scene, camera: THREE.PerspectiveCamera)
     spawnFirework,
     spawnReturnStar: (fromNDC: { x: number; y: number }, toNDC: { x: number; y: number }) => spawnReturnStar(fromNDC, toNDC),
     setTimeSource,
+    getScene() { return { scene, camera } },
     dispose,
     get onStarIgnited() {
       return handle_onStarIgnited

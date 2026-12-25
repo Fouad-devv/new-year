@@ -1,7 +1,11 @@
 import { forwardRef, useEffect, useRef, useImperativeHandle } from 'react'
-import type { StarFieldHandle } from './stars'
+import type * as THREE from 'three'
+import type { StarFieldHandle as StarFieldHandleBase } from './stars'
 
-export type { StarFieldHandle }
+// Extended handle type: adds renderer to getScene return
+export interface StarFieldHandle extends Omit<StarFieldHandleBase, 'getScene'> {
+  getScene(): { scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer } | null
+}
 
 type Quality = 'high' | 'mid' | 'low'
 const QUALITY_MAX_STARS: Record<Quality, number> = { high: 12000, mid: 6000, low: 3000 }
@@ -9,7 +13,8 @@ const QUALITY_MAX_STARS: Record<Quality, number> = { high: 12000, mid: 6000, low
 const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: () => void; quality?: Quality }>(
   function StarField({ onNoWebGL, quality }, ref) {
     const canvasRef = useRef<HTMLCanvasElement>(null)
-    const handleRef = useRef<StarFieldHandle | null>(null)
+    const handleRef = useRef<StarFieldHandleBase | null>(null)
+    const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
 
     useEffect(() => {
       let disposed = false
@@ -34,6 +39,7 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
         const { renderer, scene, camera, dispose: disposeScene } = createScene(canvasRef.current)
         const starHandle = createStars(scene, camera)
         handleRef.current = starHandle
+        rendererRef.current = renderer
 
         // Apply quality-based star count cap
         if (quality) {
@@ -107,6 +113,12 @@ const StarField = forwardRef<StarFieldHandle, { className?: string; onNoWebGL?: 
         },
         setTimeSource(fn: () => number) {
           handleRef.current?.setTimeSource(fn)
+        },
+        getScene() {
+          if (!handleRef.current || !rendererRef.current) return null
+          const sc = handleRef.current.getScene()
+          if (!sc) return null
+          return { scene: sc.scene, camera: sc.camera, renderer: rendererRef.current }
         },
         dispose() {
           handleRef.current?.dispose()

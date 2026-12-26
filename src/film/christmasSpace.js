@@ -54,7 +54,7 @@ export function createChristmasSpace({ textures = '/textures/', phone = false } 
   });
   const nebula = new THREE.Mesh(ball, keep(new THREE.ShaderMaterial({ side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uT: T },
     vertexShader: 'varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `varying vec3 p; uniform float uT; ${NOISE} void main(){ vec2 q = vec2(atan(p.z, p.x) * 1.6, p.y * 2.6); float a = fbm(q * 1.3 + uT * 0.004), b = fbm(q * 1.9 + 7.0 - uT * 0.003); float d = (0.16 + smoothstep(0.36, 0.78, a)) * smoothstep(1.15, 0.2, abs(p.y)); vec3 c = mix(vec3(0.16, 0.10, 0.42), vec3(0.50, 0.12, 0.34), smoothstep(0.35, 0.7, b)); c = mix(c, vec3(0.05, 0.28, 0.42), smoothstep(0.55, 0.8, 1.0 - b)); gl_FragColor = vec4(c * d * 0.62, 1.0); }` }))); nebula.scale.setScalar(800); nebula.renderOrder = -18; scene.add(nebula);
+    fragmentShader: `varying vec3 p; uniform float uT; ${NOISE} void main(){ vec3 w = abs(normalize(p)); w = w * w * w; w /= w.x + w.y + w.z; float s1 = uT * 0.004, s2 = 7.0 - uT * 0.003; float a = fbm(p.zy * 2.9 + s1) * w.x + fbm(p.xz * 2.9 + 3.1 + s1) * w.y + fbm(p.xy * 2.9 + 5.7 + s1) * w.z, b = fbm(p.zy * 4.2 + s2) * w.x + fbm(p.xz * 4.2 + s2) * w.y + fbm(p.xy * 4.2 + 1.9 + s2) * w.z; float d = (0.16 + smoothstep(0.36, 0.78, a)) * smoothstep(1.15, 0.2, abs(p.y)); vec3 c = mix(vec3(0.16, 0.10, 0.42), vec3(0.50, 0.12, 0.34), smoothstep(0.35, 0.7, b)); c = mix(c, vec3(0.05, 0.28, 0.42), smoothstep(0.55, 0.8, 1.0 - b)); gl_FragColor = vec4(c * d * 0.62, 1.0); }` }))); nebula.scale.setScalar(800); nebula.renderOrder = -18; scene.add(nebula);
 
   // Light comes from the Sun side but slightly from the front, so every planet is bright and still has a shadow side
   const key = new THREE.DirectionalLight('#fff3df', 3.4); key.position.copy(sunDir); const fill = new THREE.HemisphereLight('#8ea6ff', '#3a2a50', 0.55); scene.add(key, fill);
@@ -64,12 +64,13 @@ export function createChristmasSpace({ textures = '/textures/', phone = false } 
   const corona = new THREE.Sprite(keep(new THREE.SpriteMaterial({ map: halo, color: '#ff9b3d', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.85 }))); scene.add(corona);
 
   // Earth: day, night lights, ocean shine, clouds and a blue atmosphere
-  const eu = { day: { value: null }, night: { value: null }, has: { value: 0 }, hasN: { value: 0 }, sun: { value: sunDir } };
+  const eu = { day: { value: null }, night: { value: null }, has: { value: 0 }, hasN: { value: 0 }, wave: { value: 999 }, gold: { value: 0 }, sun: { value: sunDir } };
   const earth = add('Earth', new THREE.Mesh(ball, keep(new THREE.ShaderMaterial({ uniforms: eu,
     vertexShader: 'varying vec2 u; varying vec3 n, w; void main(){ u = uv; n = normalize(mat3(modelMatrix) * normal); vec4 q = modelMatrix * vec4(position, 1.0); w = q.xyz; gl_Position = projectionMatrix * viewMatrix * q; }',
-    fragmentShader: `uniform sampler2D day, night; uniform float has, hasN; uniform vec3 sun; varying vec2 u; varying vec3 n, w; void main(){ vec3 N = normalize(n), E = normalize(cameraPosition - w); vec3 d = has > 0.5 ? texture2D(day, u).rgb : vec3(0.03, 0.12, 0.32);
+    fragmentShader: `uniform sampler2D day, night; uniform float has, hasN, wave, gold; uniform vec3 sun; varying vec2 u; varying vec3 n, w; void main(){ vec3 N = normalize(n), E = normalize(cameraPosition - w); vec3 d = has > 0.5 ? texture2D(day, u).rgb : vec3(0.03, 0.12, 0.32);
       float l = dot(N, sun), k = smoothstep(-0.22, 0.55, l); float sea = smoothstep(0.0, 0.10, d.b - d.r); vec3 c = d * (0.08 + 1.12 * k); c += sea * pow(max(dot(reflect(-sun, N), E), 0.0), 9.0) * vec3(1.0, 0.86, 0.66) * 0.2;
-      if (hasN > 0.5) c += texture2D(night, u).rgb * vec3(1.5, 1.15, 0.7) * (1.0 - smoothstep(-0.12, 0.2, l)) * 1.6; float f = pow(clamp(1.0 - dot(N, E), 0.0, 1.0), 3.0); c += vec3(0.25, 0.55, 1.0) * f * (0.25 + 0.9 * k); gl_FragColor = vec4(c, 1.0);
+      if (hasN > 0.5) c += texture2D(night, u).rgb * vec3(1.5, 1.15, 0.7) * (1.0 - smoothstep(-0.12, 0.2, l)) * 1.6; if (gold > 0.0) { float lon = (u.x - 0.5) * 360.0, past = smoothstep(wave - 3.0, wave + 9.0, lon), line = exp(-abs(lon - wave) * 0.22); vec3 lights = hasN > 0.5 ? texture2D(night, u).rgb : vec3(0.0); c = c * mix(1.0, 0.75, gold) + d * vec3(0.055, 0.072, 0.15) * gold; c += lights * vec3(1.9, 1.25, 0.55) * past * gold + vec3(1.0, 0.66, 0.26) * line * (0.16 + 1.3 * lights.r) * gold; }
+      float f = pow(clamp(1.0 - dot(N, E), 0.0, 1.0), 3.0); c += vec3(0.25, 0.55, 1.0) * f * (0.25 + 0.9 * k); gl_FragColor = vec4(c, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }` }))), 0.11);
@@ -86,7 +87,7 @@ export function createChristmasSpace({ textures = '/textures/', phone = false } 
 
   // Moon with a Santa hat
   const std = (o) => keep(new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, ...o })), moonMat = std({ color: '#d9d9e2' }), moon = add('Moon', new THREE.Mesh(ball, moonMat), 0.05);
-  load('2k_moon.jpg', (t) => { moonMat.map = moonMat.bumpMap = t; moonMat.bumpScale = 1.6; moonMat.color.set('#ffffff'); moonMat.needsUpdate = true; });
+  load('2k_moon.jpg', (t) => { state.moonTexture = t; moonMat.map = moonMat.bumpMap = t; moonMat.bumpScale = 1.6; moonMat.color.set('#ffffff'); moonMat.needsUpdate = true; });
   const hat = new THREE.Group(), red = std({ color: '#d0142c', roughness: 0.75, emissive: '#5a0410', emissiveIntensity: 0.6 }), fur = std({ color: '#ffffff', emissive: '#8b8fa8', emissiveIntensity: 0.35 });
   { const path = new THREE.CatmullRomCurve3([V(0, 0.62, 0), V(0, 1.05, 0), V(0.1, 1.5, 0), V(0.46, 1.72, 0.05), V(0.88, 1.5, 0.1)]), g = keep(new THREE.TubeGeometry(path, 40, 1, 28, false)), q = g.attributes.position, pt = V(); for (let i = 0; i <= 40; i++) { path.getPointAt(i / 40, pt); const r = 0.8 * Math.pow(1 - i / 40, 0.8) + 0.05; for (let j = 0; j <= 28; j++) { const k = i * 29 + j; q.setXYZ(k, pt.x + (q.getX(k) - pt.x) * r, pt.y + (q.getY(k) - pt.y) * r, pt.z + (q.getZ(k) - pt.z) * r); } } g.computeVertexNormals();
     const band = new THREE.Mesh(keep(new THREE.TorusGeometry(0.76, 0.17, 16, 40)), fur); band.rotation.x = Math.PI / 2; band.position.y = 0.62; const pom = new THREE.Mesh(ball, fur); pom.scale.setScalar(0.2); pom.position.set(0.94, 1.42, 0.1); hat.add(new THREE.Mesh(g, red), band, pom); } scene.add(hat);
@@ -126,6 +127,20 @@ export function createChristmasSpace({ textures = '/textures/', phone = false } 
     vertexShader: 'uniform float uT, uPx, uB, uV; uniform vec3 uC; varying float k; void main(){ vec3 d = vec3(0.012, -0.032, 0.05) * uT + vec3(0.0, 0.0, uV); vec3 p = fract(position + d - uC / uB) - 0.5; vec4 mv = viewMatrix * vec4(uC + p * uB, 1.0); float z = -mv.z; k = smoothstep(0.5, 3.0, z) * smoothstep(uB * 0.5, uB * 0.25, z) * (0.5 + 0.5 * position.x); gl_PointSize = clamp(uPx * 0.045 / z, 1.5, 9.0); gl_Position = projectionMatrix * mv; }',
     fragmentShader: 'varying float k; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(0.9, 0.95, 1.0), smoothstep(1.0, 0.1, r) * k * 0.85); }' }))); snow.frustumCulled = false; snow.renderOrder = 8; scene.add(snow);
 
+  // "Midnight around the world": city lights turn gold and small fireworks rise when the New Year arrives
+  const onGlobe = (lat, lon, r = 1) => { const p = (lon + 180) * Math.PI / 180, q = (90 - lat) * Math.PI / 180; return V(-Math.cos(p) * Math.sin(q) * r, Math.cos(q) * r, Math.sin(p) * Math.sin(q) * r); };
+  const wu = { uT: { value: -1 }, uPx: PX }, world = new THREE.Group(); let cities = [];
+  function setCities(list) { // [{ name, lat, lon, at, big }], at: second of the film
+    world.children.forEach((o) => { if (o.isPoints) o.geometry.dispose(); o.material.dispose(); }); world.clear(); cities = list.map((c) => ({ ...c, dir: onGlobe(c.lat, c.lon) })); const P = [], D = [], M = [], K = [], per = phone ? 46 : 80, lag = phone ? 4 : 6, cols = ['#ffd36e', '#ffb14a', '#ff7d8f', '#fff0c2', '#8fe6d0'].map((x) => new THREE.Color(x));
+    cities.forEach((c) => { const n = c.big ? 11 : 6, side = V(0, 1, 0).cross(c.dir).normalize(), north = c.dir.clone().cross(side); for (let s = 0; s < n; s++) { const a = R() * TAU, q = s ? 0.03 + R() * (c.big ? 0.1 : 0.065) : 0, t0 = c.at + s * (c.big ? 0.42 : 0.38), size = (c.big ? 0.15 : 0.1) * (0.75 + R() * 0.5), o = c.dir.clone().addScaledVector(side, Math.cos(a) * q).addScaledVector(north, Math.sin(a) * q).normalize().multiplyScalar(1.06 + R() * 0.05), col = cols[Math.floor(R() * cols.length)];
+      for (let i = 0; i < per; i++) { const y = R() * 2 - 1, b = R() * TAU, k = Math.sqrt(1 - y * y), d = V(Math.cos(b) * k, y, Math.sin(b) * k).multiplyScalar(size * (0.75 + R() * 0.3)); for (let l = 0; l < lag; l++) { P.push(o.x, o.y, o.z); D.push(d.x, d.y, d.z, t0); M.push(l / lag, R(), c.dir.x); K.push(col.r, col.g, col.b); } } } });
+    const g = new THREE.BufferGeometry(), at = (k, a, n) => g.setAttribute(k, new THREE.Float32BufferAttribute(a, n)); at('position', P, 3); at('aD', D, 4); at('aM', M, 3); at('aC', K, 3);
+    const m = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: wu, vertexShader: `attribute vec4 aD; attribute vec3 aM, aC; uniform float uT, uPx; varying vec3 vC; varying float vK; void main(){ float t = uT - aD.w - aM.x * 0.2, n = clamp(t / 1.7, 0.0, 1.0); vec3 p = position + aD.xyz * (1.0 - exp(-max(t, 0.0) * 2.8)) - normalize(position) * 0.022 * t * t; vK = step(0.0, t) * smoothstep(0.0, 0.12, t) * pow(max(0.0, 1.0 - n), 1.3) * (1.0 - aM.x * 0.85); vC = mix(vec3(1.0, 0.86, 0.62), aC, smoothstep(0.0, 0.16, n)) * 0.95;
+      vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = clamp(uPx * 0.075 / -mv.z, 1.6, 14.0); gl_Position = vK > 0.001 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`, fragmentShader: 'varying vec3 vC; varying float vK; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vC * pow(max(0.0, 1.0 - r), 1.5) * vK, 1.0); }' })); m.frustumCulled = false; m.renderOrder = 7; world.add(m);
+    for (const c of cities) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: halo, color: '#ffc46a', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, depthTest: true, opacity: 0 })); s.position.copy(c.dir).multiplyScalar(1.03); s.scale.setScalar(c.big ? 0.5 : 0.3); s.userData.city = c; world.add(s); }
+  }
+  const DAY = sunDir.clone(); planets.Earth.mesh.add(world); world.visible = false;
+
   const E = 4, state = { home: V(0, 0, 30), phoneLayout: false, scale: 1 }, tmp = V(), right = V(), up = V(), fwd = V();
   // sx, sy: position on the login screen (0..1). r: radius as a part of the shorter side. z: how far behind the Earth.
   const WIDE = { Earth: [0.69, 0.51, 0.3], Jupiter: [0.45, 0.17, 0.085, 2.2], Saturn: [0.905, 0.235, 0.062, 1.9], Mars: [0.47, 0.8, 0.07, 1.6], Sun: [1.0, 0.87, 0.2, 1.9], Venus: [0.61, 0.075, 0.025, 2.0], Neptune: [0.375, 0.5, 0.03, 3.2], Uranus: [0.8, 0.88, 0.03, 2.4], Mercury: [0.875, 0.71, 0.017, 1.8] };
@@ -140,15 +155,20 @@ export function createChristmasSpace({ textures = '/textures/', phone = false } 
   }
   layout(1366, 650, 1);
   return {
-    scene, planets, state, earthRadius: E, layout, setSpeed(v) { su.uV.value = v; },
+    scene, planets, state, earthRadius: E, layout, setCities, cities: () => cities,
+    // Call right after update(): turns the Earth to its night side and lets the New Year pass over it
+    night(t, wave, dir, camera) {
+      const e = planets.Earth.mesh; e.rotation.set(0, 0, 0); clouds.rotation.set(0, 0.9 + t * 0.004, 0); world.visible = true; wu.uT.value = t; eu.wave.value = wave; eu.gold.value = 1; planets.Sun.mesh.visible = corona.visible = garland.visible = hat.visible = planets.Moon.mesh.visible = sleigh.visible = trail.visible = comet.visible = false;
+      camera.matrixWorld.extractBasis(right, up, fwd); sunDir.copy(fwd).multiplyScalar(-0.82).addScaledVector(right, -0.5).addScaledVector(up, 0.34).normalize(); world.children.forEach((s) => { const c = s.userData.city; if (c) { const a = t - c.at; s.material.opacity = a < 0 ? 0 : Math.min(1, a * 4) * (0.16 + 0.42 * Math.exp(-a * 1.3)); } });
+    }, setSpeed(v) { su.uV.value = v; },
     update(t, camera) {
-      T.value = t; for (const n in planets) if (n !== 'Moon') planets[n].mesh.rotation.y = t * planets[n].spin + 2.2; clouds.rotation.set(0, t * 0.14 + 1, -0.41); garland.rotation.set(0.42, t * 0.16, -0.3); sky.rotation.y = 1.1 + t * 0.006; nebula.rotation.y = t * 0.008; starLayers.forEach((s, i) => { s.rotation.y = t * (0.004 + 0.003 * i); });
+      T.value = t; sunDir.copy(DAY); eu.gold.value = 0; world.visible = false; planets.Sun.mesh.visible = corona.visible = garland.visible = hat.visible = planets.Moon.mesh.visible = trail.visible = comet.visible = true; for (const n in planets) if (n !== 'Moon') planets[n].mesh.rotation.y = t * planets[n].spin + 2.2; clouds.rotation.set(0, t * 0.14 + 1, -0.41); garland.rotation.set(0.42, t * 0.16, -0.3); sky.rotation.y = 1.1 + t * 0.006; nebula.rotation.y = t * 0.008; starLayers.forEach((s, i) => { s.rotation.y = t * (0.004 + 0.003 * i); });
       const a = t * 0.2 + 2.35, M = planets.Moon.mesh, mr = E * 1.62; M.position.set(Math.cos(a) * mr, E * 0.62 + Math.sin(a) * 0.5, Math.sin(a) * mr); M.rotation.y = t * 0.05; hat.position.copy(M.position); hat.scale.setScalar(1.05); hat.rotation.set(0.12, 0.35, -0.3 + 0.05 * Math.sin(t));
       camera.matrixWorld.extractBasis(right, up, fwd); const ph = ((t + 6) % 20) / 11; let sc = (state.wide ? 0.95 : 1.1); tmp.copy(M.position).sub(camera.position); { const z = -tmp.dot(fwd), want = Math.max(1.5, Math.min(z - 1.9, camera.position.length() - E * 1.5)); sc *= want / z; tmp.multiplyScalar(want / z).add(camera.position); } du.uM.value.copy(tmp); du.uR.value.copy(right); du.uU.value.copy(up); du.uPh.value = ph; du.uS.value = sc;
       const x = (ph - 0.5) * 17; sleigh.visible = ph > 0 && ph < 1; sleigh.position.copy(tmp).addScaledVector(right, x * sc).addScaledVector(up, (0.4 - 0.05 * x * x * 0.35 + 0.05 * Math.sin(t * 6)) * sc); sleigh.quaternion.copy(camera.quaternion); sleigh.rotateZ(-x * 0.035); sleigh.scale.setScalar(0.92 * sc); sleigh.material.opacity = Math.min(1, ph * 8, (1 - ph) * 8);
       const c = ((t + 3) % 14) / 2.6; comet.material.uniforms.o.value = c < 1 ? Math.sin(c * Math.PI) : 0; if (c < 1) { const d = state.dist * 1.9, k = d * FOV_T; comet.position.copy(camera.position).addScaledVector(fwd, -d).addScaledVector(right, (0.9 - 1.5 * c) * k * camera.aspect).addScaledVector(up, (0.86 - 0.5 * c) * k); comet.quaternion.copy(camera.quaternion); comet.rotateZ(Math.PI + Math.atan2(0.5, 1.5 * camera.aspect)); comet.scale.set(k * 0.75, k * 0.07, 1); }
       su.uC.value.copy(camera.position);
     },
-    dispose() { junk.forEach((x) => x.dispose()); },
+    dispose() { junk.forEach((x) => x.dispose()); world.traverse((o) => { if (o.isPoints) o.geometry.dispose(); o.material?.dispose?.(); }); },
   };
 }

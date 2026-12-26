@@ -52,6 +52,7 @@ export const SCENES_V3 = {
 // ---------------------------------------------------------------------------
 export interface SongConfig {
   file: string        // path relative to public/, e.g. 'audio/All-animation-audio.mp3'
+  loop?: boolean      // if true, replay from the start when the track ends
   title: string
   artist: string
   startSec: number
@@ -63,6 +64,7 @@ export interface SongConfig {
 // Single track for the whole 97-second animation
 export const ANIMATION_SONG: SongConfig = {
   file:     'audio/All-animation-audio.mp3',
+  loop:     true,
   title:    '',       // fill in title + artist if you want on-screen display
   artist:   '',
   startSec: 0,

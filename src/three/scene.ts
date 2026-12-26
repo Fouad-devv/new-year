@@ -12,6 +12,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneObjects {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true })
   renderer.setPixelRatio(getPixelRatio())
   renderer.setClearColor(0x000000, 0)
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
 
   const aspect = canvas.width / canvas.height
   const camera = new THREE.PerspectiveCamera(60, aspect, 0.1, 1000)

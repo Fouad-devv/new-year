@@ -10,13 +10,11 @@ import { ANIMATION_SONG } from '../config'
 
 export class AudioEngine implements AudioEngineInterface {
   private readonly ctx: AudioContext
-  private readonly masterGain: GainNode
-  private readonly muteGain: GainNode
+  private readonly masterGain: GainNode   // controls overall volume (fadeOut)
+  private readonly muteGain: GainNode     // mute toggle
+  private readonly sfxGain: GainNode      // SFX mix level (keeps SFX from ducking the mp3)
   private readonly reverb: ConvolverNode
   private readonly compressor: DynamicsCompressorNode
-  private readonly stereoPanner: StereoPannerNode
-  private readonly panLFO: OscillatorNode
-  private readonly panDepth: GainNode
   private readonly song: SongPlayer
 
   private songStarted = false
@@ -24,37 +22,41 @@ export class AudioEngine implements AudioEngineInterface {
   constructor(ctx: AudioContext) {
     this.ctx = ctx
 
-    // Signal chain: masterGain → compressor → muteGain → stereoPanner → destination
-    this.compressor = ctx.createDynamicsCompressor()
-    this.compressor.threshold.value = -3
-    this.compressor.ratio.value = 8
-    this.compressor.knee.value = 3
+    // Two-branch signal chain:
+    //   mp3  → masterGain ─┐
+    //   SFX  → sfxGain → compressor → masterGain ─┤
+    //                                              └→ muteGain → destination
+    //
+    // The compressor only sits on the SFX path so the mp3 is never ducked
+    // when bells / booms fire simultaneously.
 
     this.muteGain = ctx.createGain()
+    this.muteGain.gain.value = 1
+
     this.masterGain = ctx.createGain()
-    this.masterGain.gain.value = 0.85
+    this.masterGain.gain.value = 1
+    this.masterGain.connect(this.muteGain)
+    this.muteGain.connect(ctx.destination)
 
-    // Stereo panner with slow LFO (0.1 Hz, ±0.2 depth)
-    this.stereoPanner = ctx.createStereoPanner()
-    this.panLFO = ctx.createOscillator()
-    this.panDepth = ctx.createGain()
-    this.panLFO.type = 'sine'
-    this.panLFO.frequency.value = 0.1
-    this.panDepth.gain.value = 0.2
-    this.panLFO.connect(this.panDepth)
-    this.panDepth.connect(this.stereoPanner.pan)
-    this.panLFO.start()
+    // SFX compressor (protects the mix from peaking when many SFX overlap)
+    this.compressor = ctx.createDynamicsCompressor()
+    this.compressor.threshold.value = -6
+    this.compressor.ratio.value = 4
+    this.compressor.knee.value = 6
+    this.compressor.attack.value = 0.003
+    this.compressor.release.value = 0.25
 
-    this.masterGain.connect(this.compressor)
-    this.compressor.connect(this.muteGain)
-    this.muteGain.connect(this.stereoPanner)
-    this.stereoPanner.connect(ctx.destination)
+    this.sfxGain = ctx.createGain()
+    this.sfxGain.gain.value = 0.35          // SFX sit below the mp3 track
 
-    // Reverb for SFX
+    this.sfxGain.connect(this.compressor)
+    this.compressor.connect(this.masterGain)
+
+    // Reverb for SFX ambience
     this.reverb = createReverb(ctx, 1.5)
-    this.reverb.connect(this.masterGain)
+    this.reverb.connect(this.sfxGain)
 
-    // Real mp3 track — connects directly to masterGain
+    // mp3 track bypasses compressor — connects directly to masterGain
     this.song = new SongPlayer(ctx, this.masterGain, ANIMATION_SONG)
   }
 
@@ -84,13 +86,12 @@ export class AudioEngine implements AudioEngineInterface {
 
   midnight(): void {
     this.resume()
-    this.boom()
-    // Brief SFX bells on top of the track
+    this.boom('large')
     const when = this.ctx.currentTime
     const bellFreqs = [392, 494, 587, 784]
     for (const freq of bellFreqs) {
-      const node = bell(this.ctx, freq, when, 0.5)
-      node.connect(this.masterGain)
+      const node = bell(this.ctx, freq, when, 0.3)
+      node.connect(this.sfxGain)
     }
   }
 
@@ -121,37 +122,37 @@ export class AudioEngine implements AudioEngineInterface {
     this.resume()
     const freq = 1200 + Math.random() * 800
     const node = chimeInstrument(this.ctx, freq, this.ctx.currentTime, 0.08)
-    node.connect(this.masterGain)
+    node.connect(this.sfxGain)
   }
 
   boom(size?: 'small' | 'large'): void {
     this.resume()
-    const gainValue = size === 'large' ? 0.8 : 0.5
+    const gainValue = size === 'large' ? 0.6 : 0.3
     const node = boomInstrument(this.ctx, this.ctx.currentTime + Math.random() * 0.05, gainValue)
-    node.connect(this.masterGain)
+    node.connect(this.sfxGain)
   }
 
   sparkleChime(): void {
     this.resume()
     const freq = 800 + Math.random() * 1200
     const node = chimeInstrument(this.ctx, freq, this.ctx.currentTime, 0.06)
-    node.connect(this.masterGain)
+    node.connect(this.sfxGain)
   }
 
   bellStrike(pitch = 523.25): void {
     this.resume()
-    const node = bell(this.ctx, pitch, this.ctx.currentTime, 0.4)
-    node.connect(this.masterGain)
+    const node = bell(this.ctx, pitch, this.ctx.currentTime, 0.3)
+    node.connect(this.sfxGain)
   }
 
   setTimeSource(_fn: () => number): void { /* AudioEngine uses AudioContext.currentTime */ }
 
   dispose(): void {
     this.song.dispose()
-    try { this.panLFO.stop() } catch { /* ok */ }
-    try { this.panDepth.disconnect() } catch { /* ok */ }
-    try { this.stereoPanner.disconnect() } catch { /* ok */ }
+    try { this.sfxGain.disconnect() } catch { /* ok */ }
+    try { this.compressor.disconnect() } catch { /* ok */ }
     try { this.masterGain.disconnect() } catch { /* ok */ }
+    try { this.muteGain.disconnect() } catch { /* ok */ }
   }
 }
 

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { SCENES, FONT_PRIMARY, FONT_FALLBACK, COPY, COLORS } from '../../config'
 import type { AudioEngineInterface, DecryptedGuest, SceneName } from '../../types'
-import { AudioEngine } from '../../audio/AudioEngine'
 import { daysAlive, isTodayBirthday, isDecember24To26, daysUntilBirthday } from '../../utils/dates'
 import { textToStarPositions } from '../../three/textToStars'
 import { LiveRegion } from './LiveRegion'
@@ -66,14 +65,21 @@ function getSceneForElapsed(elapsed: number): SceneName {
   return 'RETURN'
 }
 
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+
 export default function ShowPage({
   guest,
   audioCtx,
+  audioEngine,
   onDone,
   loginStarNDC,
 }: {
   guest: DecryptedGuest
   audioCtx: AudioContext
+  audioEngine: AudioEngineInterface
   onDone: () => void
   loginStarNDC?: { x: number; y: number }
 }) {
@@ -124,7 +130,6 @@ export default function ShowPage({
 
   // Scene 5 visual state
   const [treeTextOpacity, setTreeTextOpacity] = useState(0)
-  const flowerHandleRef = useRef<BouquetHandle | null>(null)
 
   // Scene 6 visual state (reduced-motion only year text)
   const [midnightYear, setMidnightYear] = useState('')
@@ -219,7 +224,7 @@ export default function ShowPage({
     import('../../three/stars').catch(() => {})
     import('../../three/scene').catch(() => {})
 
-    audioEngineRef.current = new AudioEngine(audioCtx)
+    audioEngineRef.current = audioEngine
     startOffsetRef.current = audioCtx.currentTime
 
     // Dev shortcuts: jump to scene or timestamp — STRIPPED in production build
@@ -242,7 +247,9 @@ export default function ShowPage({
     startLoop()
     return () => {
       cancelAnimationFrame(rafRef.current)
-      audioEngineRef.current?.dispose()
+      // Do NOT dispose here — engine is prop-owned, disposed by RETURN scene or skip.
+      // Disposing here causes React StrictMode's artificial first-cleanup to kill the
+      // song before the second mount runs, with songStarted=true preventing restart.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -502,6 +509,7 @@ export default function ShowPage({
 
     audioEngineRef.current?.transitionTo('waltz', 2000)
 
+    const qualityNum = quality === 'high' ? 1.0 : quality === 'mid' ? 0.75 : 0.45
     const sceneEntry = audioCtx.currentTime
     const reducedMotion = reducedMotionRef.current
     let flowerHandle: BouquetHandle | null = null
@@ -517,23 +525,18 @@ export default function ShowPage({
     }
 
     if (!reducedMotion) {
-      // Camera Z scaled for portrait screens so the full flower fits
+      // Closer camera so bouquet fills more of the screen
       const aspect = window.innerWidth / window.innerHeight
-      const flowerCamZ = aspect < 1
-        ? Math.max(8, 8 / aspect)   // portrait: increase z so full bouquet fits
-        : 7                           // landscape: default
+      const flowerCamZ = aspect < 1 ? Math.max(6, 5 / aspect) : 5
       starFieldRef.current?.setCameraZ(flowerCamZ)
 
-      import('../../three/bouquet').then(({ createFullBouquet }) => {
+      import('../../three/bouquet').then(({ createLetterBouquet }) => {
         if (disposed) return
         const ctx3d = starFieldRef.current?.getScene()
         if (!ctx3d) return
-        flowerHandle = createFullBouquet(
-          ctx3d.scene,
-          ctx3d.camera,
-          effectiveGuest.displayName,
-          flowerCamZ,
-        )
+        flowerHandle = createLetterBouquet({ name: effectiveGuest.displayName, quality: qualityNum })
+        flowerHandle.group.position.set(0, 0.3, 0)  // slight lift so stems don't clip bottom
+        ctx3d.scene.add(flowerHandle.group)
       }).catch(() => {})
     }
 
@@ -541,10 +544,15 @@ export default function ShowPage({
       if (disposed) return
       const sceneElapsed = audioCtx.currentTime - sceneEntry
       const sceneDuration = SCENES.FLOWER.end - SCENES.FLOWER.start  // 15s
-      flowerHandle?.tick(sceneElapsed)
+
+      if (flowerHandle) {
+        const grow = smoothstep(0, 5, sceneElapsed) * 0.31 + smoothstep(5.8, 13, sceneElapsed) * 0.69
+        flowerHandle.setGrow(Math.min(1, grow))
+        flowerHandle.update(sceneElapsed)
+      }
       auroraRef.current?.tick(sceneElapsed)  // aurora still fading out
 
-      // Text fade in at sceneElapsed=5s, fade out at 13s (CSS transition handles smoothing)
+      // Text fade in at sceneElapsed=5s, fade out at 13s
       if (!textShown && sceneElapsed >= 5) {
         textShown = true
         setFlowerTextOpacity(1)
@@ -566,11 +574,10 @@ export default function ShowPage({
       auroraRef.current?.dispose()
       auroraRef.current = null
       setFlowerTextOpacity(0)
-      // Hand off flower handle to TREE scene; TREE scene disposes it
       if (flowerHandle) {
-        flowerHandleRef.current = flowerHandle
-      } else {
-        flowerHandleRef.current = null
+        const ctx3d = starFieldRef.current?.getScene()
+        ctx3d?.scene.remove(flowerHandle.group)
+        flowerHandle.dispose()
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -580,6 +587,7 @@ export default function ShowPage({
   useEffect(() => {
     if (currentScene !== 'TREE') return
 
+    const qualityNum = quality === 'high' ? 1.0 : quality === 'mid' ? 0.75 : 0.45
     const sceneEntry       = audioCtx.currentTime
     const reducedMotion    = reducedMotionRef.current
     const sceneDurationS   = SCENES.TREE.end - SCENES.TREE.start  // 15s
@@ -597,28 +605,18 @@ export default function ShowPage({
     let disposed   = false
     let treeTextShown = false
 
-    const flowerForSpiral = flowerHandleRef.current
-    if (flowerForSpiral) {
-      flowerForSpiral.startWindSpiral()
-    }
-
     if (!reducedMotion) {
-      import('../../three/tree').then(({ createTree }) => {
+      import('../../three/tree').then(({ createChristmasTree }) => {
         if (disposed) return
         const ctx3d = starFieldRef.current?.getScene()
         if (!ctx3d) return
-        treeHandle = createTree(
-          ctx3d.scene,
-          ctx3d.camera,
-          effectiveGuest.displayName,
-          effectiveGuest.birthday,
-          () => audioEngineRef.current?.chime(),
-          () => audioEngineRef.current?.boom(),
-        )
-        // Scale down on narrow portrait screens
-        if (window.innerWidth < 400) {
-          treeHandle.setScale(0.7)
-        }
+        treeHandle = createChristmasTree({
+          renderer: ctx3d.renderer,
+          name: effectiveGuest.displayName,
+          quality: qualityNum,
+        })
+        ctx3d.scene.add(treeHandle.group)
+        treeHandle.setViewport(window.innerHeight, 60)
       }).catch(() => {})
     }
 
@@ -630,14 +628,11 @@ export default function ShowPage({
     function animateTree() {
       if (disposed) return
       const sceneElapsed = audioCtx.currentTime - sceneEntry
-      treeHandle?.tick(sceneElapsed)
 
-      // Tick flower spiral for first 4s, then dispose it
-      if (sceneElapsed < 4) {
-        flowerForSpiral?.tick(sceneElapsed)
-      } else if (flowerForSpiral && flowerHandleRef.current === flowerForSpiral) {
-        flowerForSpiral.dispose()
-        flowerHandleRef.current = null
+      if (treeHandle) {
+        treeHandle.setGrow(smoothstep(0, 7, sceneElapsed))
+        treeHandle.setLights(smoothstep(7, 11, sceneElapsed))
+        treeHandle.update(sceneElapsed)
       }
 
       // Show tree text at sceneElapsed ≈ 10s
@@ -655,24 +650,14 @@ export default function ShowPage({
     return () => {
       disposed = true
       cancelAnimationFrame(treeRaf)
-      treeHandle?.dispose()
-      if (flowerHandleRef.current) {
-        flowerHandleRef.current.dispose()
-        flowerHandleRef.current = null
+      if (treeHandle) {
+        const ctx3d = starFieldRef.current?.getScene()
+        ctx3d?.scene.remove(treeHandle.group)
+        treeHandle.dispose()
       }
       setTreeTextOpacity(0)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentScene])
-
-  // Defensive: dispose flower handle if dev shortcut jumped past TREE
-  useEffect(() => {
-    if (currentScene === 'MIDNIGHT' || currentScene === 'MESSAGE' || currentScene === 'RETURN') {
-      if (flowerHandleRef.current) {
-        flowerHandleRef.current.dispose()
-        flowerHandleRef.current = null
-      }
-    }
   }, [currentScene])
 
   // Scene 6: Midnight (55–67s)

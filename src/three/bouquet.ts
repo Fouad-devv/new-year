@@ -1,919 +1,418 @@
+// Letter-bouquet made of tiny glowing letters that spell the guest's name.
+// Faithful TypeScript port of reference/premium/letterBouquet.js
+// Usage: const b = createLetterBouquet({ name, quality });
+//        scene.add(b.group); b.setGrow(0..1); b.update(seconds); b.dispose();
 import * as THREE from 'three'
 
-// ---------------------------------------------------------------------------
-// Scene 4 — Single Rose (letter-bouquet technique)
-//
-// A rose built from thousands of tiny glowing monospace letters that spell
-// the guest's name, curved across parametric petal surfaces.
-// ---------------------------------------------------------------------------
-
 export interface BouquetHandle {
-  tick(elapsed: number): void
-  startWindSpiral(): void  // noop for now; called by TREE scene for transition
-  dispose(): void
-}
-
-// ---------------------------------------------------------------------------
-// Atlas
-// ---------------------------------------------------------------------------
-
-const ATLAS_COLS  = 6
-const ATLAS_ROWS  = 5
-const GLYPH_PX    = 32
-const ATLAS_W     = ATLAS_COLS * GLYPH_PX   // 192
-const ATLAS_H     = ATLAS_ROWS * GLYPH_PX   // 160
-const ATLAS_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ01234'  // 31 chars → first 30
-
-function buildAtlas(): THREE.CanvasTexture {
-  const c   = document.createElement('canvas')
-  c.width   = ATLAS_W
-  c.height  = ATLAS_H
-  const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#000'
-  ctx.fillRect(0, 0, ATLAS_W, ATLAS_H)
-  ctx.fillStyle    = '#fff'
-  ctx.font         = `bold ${Math.round(GLYPH_PX * 0.78)}px 'Courier New', monospace`
-  ctx.textAlign    = 'center'
-  ctx.textBaseline = 'middle'
-  for (let i = 0; i < ATLAS_COLS * ATLAS_ROWS; i++) {
-    const ch = ATLAS_CHARS[i]
-    if (!ch) break
-    ctx.fillText(
-      ch,
-      (i % ATLAS_COLS) * GLYPH_PX + GLYPH_PX / 2,
-      Math.floor(i / ATLAS_COLS) * GLYPH_PX + GLYPH_PX / 2,
-    )
-  }
-  const tex = new THREE.CanvasTexture(c)
-  // flipY = true (default): canvas row 0 → WebGL top → UV v near 1
-  // charToGlyph accounts for this flip
-  return tex
-}
-
-// Returns [uvOffsetX, uvOffsetY] for glyphShader: vUv = uv/vec2(COLS,ROWS) + offset
-function charToGlyph(ch: string): [number, number] {
-  let idx = ATLAS_CHARS.indexOf(ch.toUpperCase())
-  if (idx < 0) {
-    idx = ATLAS_CHARS.indexOf((ch.charCodeAt(0) >= 65 ? ch.toUpperCase() : 'A'))
-  }
-  if (idx < 0) idx = 0
-  const col = idx % ATLAS_COLS
-  const row = Math.floor(idx / ATLAS_COLS)
-  // With flipY=true: glyph at canvas row `row` occupies UV v in
-  // [(ROWS-1-row)/ROWS, (ROWS-row)/ROWS]
-  // The plane's uv goes 0→1, so uvOffset.y = (ROWS-1-row)/ROWS gives bottom of glyph
-  return [col / ATLAS_COLS, (ATLAS_ROWS - 1 - row) / ATLAS_ROWS]
-}
-
-// ---------------------------------------------------------------------------
-// Shaders
-// ---------------------------------------------------------------------------
-
-const VERT = /* glsl */`
-#include <instanced_pars_vertex>
-attribute vec2 aUVOffset;
-attribute vec3 aLetterColor;
-varying vec2  vUv;
-varying vec3  vCol;
-
-void main() {
-  vCol = aLetterColor;
-  vUv  = uv / vec2(${ATLAS_COLS}.0, ${ATLAS_ROWS}.0) + aUVOffset;
-
-  vec3 p = position;
-#ifdef USE_INSTANCING
-  p = (instanceMatrix * vec4(p, 1.0)).xyz;
-#endif
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-}
-`
-
-const FRAG = /* glsl */`
-uniform sampler2D uAtlas;
-uniform float     uBrightness;
-varying vec2  vUv;
-varying vec3  vCol;
-
-void main() {
-  float a = texture2D(uAtlas, vUv).r;
-  if (a < 0.07) discard;
-  gl_FragColor = vec4(vCol * uBrightness, a * 0.92);
-}
-`
-
-// ---------------------------------------------------------------------------
-// Colors
-// ---------------------------------------------------------------------------
-
-const C_HEART   = new THREE.Color('#FF2E78')
-const C_MID     = new THREE.Color('#FF8AB8')
-const C_EDGE    = new THREE.Color('#FFD6E7')
-const C_BACKING = new THREE.Color('#180008')
-
-// ---------------------------------------------------------------------------
-// Petal surface math
-// ---------------------------------------------------------------------------
-
-interface PParams {
-  length:     number
-  width:      number
-  curl:       number
-  tiltAngle:  number  // radians from vertical (0 = upright, PI/2 = horizontal)
-}
-
-// Returns a point on the petal surface in LOCAL petal space.
-// u = 0 (base/center) → 1 (tip/edge)
-// v = -1 (left) → +1 (right)
-// The petal is hinged at origin, extends in a direction combining +Y (up) and +Z (radially out).
-function petalPt(u: number, v: number, p: PParams): THREE.Vector3 {
-  const w   = Math.sin(u * Math.PI * 0.9) * p.width  // narrow at base + tip
-  const x   = v * w * 0.5
-
-  const r    = u * p.length
-  const sinT = Math.sin(p.tiltAngle)
-  const cosT = Math.cos(p.tiltAngle)
-
-  const baseY = r * cosT
-  const baseZ = r * sinT
-
-  // Cup: edges curve upward more
-  const cup  = Math.pow(Math.abs(v), 1.8) * p.curl * 0.4 * Math.min(u * 2, 1)
-  // Tip: slight forward fold
-  const fold = -Math.pow(u, 2.5) * p.curl * 0.12
-
-  return new THREE.Vector3(x, baseY + cup + fold, baseZ)
-}
-
-// Rotate a vector around the Y axis
-function rotY(v: THREE.Vector3, a: number): THREE.Vector3 {
-  const ca = Math.cos(a), sa = Math.sin(a)
-  return new THREE.Vector3(ca * v.x - sa * v.z, v.y, sa * v.x + ca * v.z)
-}
-
-// ---------------------------------------------------------------------------
-// Layer definitions (innermost first)
-// ---------------------------------------------------------------------------
-
-interface LayerDef {
-  n:          number  // petal count
-  off:        number  // angular offset for staggering
-  p:          PParams
-}
-
-const LAYERS: LayerDef[] = [
-  { n: 3, off: 0,              p: { length: 0.28, width: 0.18, curl: 0.4, tiltAngle: 0.14 } },
-  { n: 5, off: Math.PI / 5,   p: { length: 0.46, width: 0.32, curl: 0.5, tiltAngle: 0.37 } },
-  { n: 5, off: 0,              p: { length: 0.65, width: 0.46, curl: 0.6, tiltAngle: 0.60 } },
-  { n: 7, off: Math.PI / 7,   p: { length: 0.85, width: 0.60, curl: 0.7, tiltAngle: 0.82 } },
-  { n: 7, off: 0,              p: { length: 1.05, width: 0.75, curl: 0.8, tiltAngle: 1.00 } },
-  { n: 8, off: Math.PI / 8,   p: { length: 1.25, width: 0.90, curl: 1.0, tiltAngle: 1.12 } },
-]
-
-const GRID_U = 14
-const GRID_V = 5
-
-function totalLetterCount(): number {
-  return LAYERS.reduce((s, l) => s + l.n * GRID_U * GRID_V, 0)
-}
-
-// ---------------------------------------------------------------------------
-// Glow sprite helper
-// ---------------------------------------------------------------------------
-
-function makeGlow(hex: string, radius: number): THREE.Sprite {
-  const sz  = 128
-  const c   = document.createElement('canvas')
-  c.width   = sz
-  c.height  = sz
-  const ctx = c.getContext('2d')!
-  const col = new THREE.Color(hex)
-  const r   = Math.round(col.r * 255)
-  const g   = Math.round(col.g * 255)
-  const b   = Math.round(col.b * 255)
-  const grd = ctx.createRadialGradient(sz / 2, sz / 2, 0, sz / 2, sz / 2, sz / 2)
-  grd.addColorStop(0,   `rgba(${r},${g},${b},0.9)`)
-  grd.addColorStop(0.4, `rgba(${r},${g},${b},0.3)`)
-  grd.addColorStop(1,   `rgba(${r},${g},${b},0)`)
-  ctx.fillStyle = grd
-  ctx.fillRect(0, 0, sz, sz)
-  const tex = new THREE.CanvasTexture(c)
-  const mat = new THREE.SpriteMaterial({
-    map:      tex,
-    transparent: true,
-    depthWrite:  false,
-    blending:    THREE.AdditiveBlending,
-  })
-  const sp = new THREE.Sprite(mat)
-  sp.scale.set(radius, radius, 1)
-  return sp
-}
-
-// ---------------------------------------------------------------------------
-// createSingleRose
-// ---------------------------------------------------------------------------
-
-export function createSingleRose(
-  scene:     THREE.Scene,
-  _camera:   THREE.Camera,
-  guestName: string,
-  _cameraZ:  number,
-): BouquetHandle {
-  const atlas = buildAtlas()
-  const name  = guestName.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'ROSE'
-  const count = totalLetterCount()
-
-  // Per-instance data arrays
-  const uvOffsets  = new Float32Array(count * 2)
-  const colors     = new Float32Array(count * 3)
-  const matrices   = new Float32Array(count * 16)
-
-  const dummy  = new THREE.Object3D()
-  const ZFwd   = new THREE.Vector3(0, 0, 1)
-  const tmpA   = new THREE.Vector3()
-  const tmpB   = new THREE.Vector3()
-  const tmpN   = new THREE.Vector3()
-
-  let idx          = 0
-  let letterCursor = 0
-
-  LAYERS.forEach((layer, layerIdx) => {
-    // layerT: 0 = innermost, 1 = outermost
-    const layerT = layerIdx / (LAYERS.length - 1)
-
-    for (let pi = 0; pi < layer.n; pi++) {
-      const angle = (2 * Math.PI * pi / layer.n) + layer.off
-
-      for (let iu = 0; iu < GRID_U; iu++) {
-        for (let iv = 0; iv < GRID_V; iv++) {
-          const u = (iu + 0.5) / GRID_U
-          const v = (iv / (GRID_V - 1)) * 2 - 1
-
-          const lp = petalPt(u, v, layer.p)
-          const wp = rotY(lp, angle)
-
-          // Numerical normal (du × dv in local space, then rotate)
-          const eps = 0.001
-          tmpA.copy(petalPt(u + eps, v, layer.p)).sub(petalPt(u - eps, v, layer.p)).normalize()
-          tmpB.copy(petalPt(u, v + eps, layer.p)).sub(petalPt(u, v - eps, layer.p)).normalize()
-          tmpN.crossVectors(tmpA, tmpB).normalize()
-          const wn = rotY(tmpN, angle).normalize()
-
-          // Quaternion: letter plane normal (0,0,1) → petal surface normal
-          dummy.position.copy(wp)
-          dummy.quaternion.setFromUnitVectors(ZFwd, wn)
-          dummy.scale.setScalar(1)
-          dummy.updateMatrix()
-          dummy.matrix.toArray(matrices, idx * 16)
-
-          // UV
-          const ch         = name[letterCursor % name.length]!
-          const [uo, vo]   = charToGlyph(ch)
-          uvOffsets[idx * 2]     = uo
-          uvOffsets[idx * 2 + 1] = vo
-          letterCursor++
-
-          // Color: blend heart→mid→edge
-          const baseCol = new THREE.Color()
-          baseCol.lerpColors(C_HEART, C_MID, layerT * 0.55 + u * 0.45)
-          baseCol.lerp(C_EDGE, Math.abs(v) * 0.38)
-          colors[idx * 3]     = baseCol.r
-          colors[idx * 3 + 1] = baseCol.g
-          colors[idx * 3 + 2] = baseCol.b
-
-          idx++
-        }
-      }
-    }
-  })
-
-  // Build geometry — standard PlaneGeometry + per-instance attributes
-  const baseGeo = new THREE.PlaneGeometry(0.075, 0.095)
-  baseGeo.setAttribute('aUVOffset',    new THREE.InstancedBufferAttribute(uvOffsets, 2))
-  baseGeo.setAttribute('aLetterColor', new THREE.InstancedBufferAttribute(colors, 3))
-
-  const brightnessUni = { value: 1.0 }
-  const material = new THREE.ShaderMaterial({
-    uniforms:       { uAtlas: { value: atlas }, uBrightness: brightnessUni },
-    vertexShader:   VERT,
-    fragmentShader: FRAG,
-    transparent:    true,
-    depthWrite:     true,
-    alphaTest:      0.05,
-    side:           THREE.DoubleSide,
-  })
-
-  const letterMesh = new THREE.InstancedMesh(baseGeo, material, count)
-  letterMesh.frustumCulled = false
-  letterMesh.renderOrder   = 2
-
-  // Apply instance matrices
-  const im = new THREE.Matrix4()
-  for (let i = 0; i < count; i++) {
-    im.fromArray(matrices, i * 16)
-    letterMesh.setMatrixAt(i, im)
-  }
-  letterMesh.instanceMatrix.needsUpdate = true
-
-  // ---------------------------------------------------------------------------
-  // Petal backing meshes (solid dark, one per petal)
-  // ---------------------------------------------------------------------------
-
-  const backMat = new THREE.MeshBasicMaterial({
-    color:      C_BACKING,
-    side:       THREE.DoubleSide,
-    depthWrite: true,
-  })
-  const backingGroup = new THREE.Group()
-  const NU2 = 8, NV2 = 4
-
-  LAYERS.forEach((layer, layerIdx) => {
-    const rOrder = (LAYERS.length - 1 - layerIdx) * 2  // outer layers first = lower renderOrder
-
-    for (let pi = 0; pi < layer.n; pi++) {
-      const angle = (2 * Math.PI * pi / layer.n) + layer.off
-      const verts: number[] = []
-      const inds:  number[] = []
-
-      for (let iu = 0; iu <= NU2; iu++) {
-        for (let iv = 0; iv <= NV2; iv++) {
-          const u  = iu / NU2
-          const v  = (iv / NV2) * 2 - 1
-          const pt = rotY(petalPt(u, v, layer.p), angle)
-          verts.push(pt.x, pt.y, pt.z)
-        }
-      }
-      for (let iu = 0; iu < NU2; iu++) {
-        for (let iv = 0; iv < NV2; iv++) {
-          const a = iu * (NV2 + 1) + iv
-          const b = iu * (NV2 + 1) + iv + 1
-          const c = (iu + 1) * (NV2 + 1) + iv
-          const d = (iu + 1) * (NV2 + 1) + iv + 1
-          inds.push(a, c, b, b, c, d)
-        }
-      }
-
-      const geo = new THREE.BufferGeometry()
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3))
-      geo.setIndex(inds)
-      const mesh = new THREE.Mesh(geo, backMat)
-      mesh.renderOrder  = rOrder
-      backingGroup.add(mesh)
-    }
-  })
-
-  // ---------------------------------------------------------------------------
-  // Glow sprites
-  // ---------------------------------------------------------------------------
-
-  const heartGlow  = makeGlow('#FF2E78', 2.2)
-  heartGlow.position.set(0, 0.3, 0.3)
-
-  const outerGlow  = makeGlow('#FF6AAE', 4.0)
-  outerGlow.position.set(0, 0.5, -0.2)
-  outerGlow.renderOrder = 0
-
-  // Pink point light at the heart
-  const light = new THREE.PointLight('#FF1060', 1.6, 10)
-  light.position.set(0, 0.5, 2.5)
-
-  // ---------------------------------------------------------------------------
-  // Assemble group
-  // ---------------------------------------------------------------------------
-
-  const group = new THREE.Group()
-  group.scale.setScalar(1.5)
-  // Tilt the rose slightly to show its face better
-  group.rotation.x = -0.3
-
-  group.add(backingGroup)
-  group.add(letterMesh)
-  group.add(heartGlow)
-  group.add(outerGlow)
-  group.add(light)
-
-  scene.add(group)
-
-  let disposed = false
-
-  // ---------------------------------------------------------------------------
-  // Handle
-  // ---------------------------------------------------------------------------
-
-  return {
-    tick(elapsed: number) {
-      if (disposed) return
-      group.rotation.y = elapsed * 0.0004
-      brightnessUni.value = 0.88 + 0.12 * Math.sin(elapsed * 2.1)
-    },
-
-    startWindSpiral() {
-      // noop: handled by full bouquet later
-    },
-
-    dispose() {
-      if (disposed) return
-      disposed = true
-      scene.remove(group)
-
-      baseGeo.dispose()
-      material.dispose()
-      atlas.dispose()
-      backMat.dispose()
-
-      backingGroup.children.forEach((child) => {
-        if (child instanceof THREE.Mesh) child.geometry.dispose()
-      })
-
-      heartGlow.material.dispose()
-      ;(heartGlow.material as THREE.SpriteMaterial).map?.dispose()
-      outerGlow.material.dispose()
-      ;(outerGlow.material as THREE.SpriteMaterial).map?.dispose()
-    },
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers for full bouquet
-// ---------------------------------------------------------------------------
-
-function easeOut3(t: number): number {
-  const t1 = 1 - t
-  return 1 - t1 * t1 * t1
-}
-
-function clamp01(t: number): number {
-  return t < 0 ? 0 : t > 1 ? 1 : t
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * clamp01(t)
-}
-
-interface RoseParts {
   group: THREE.Group
-  brightnessUni: { value: number }
-  light: THREE.PointLight
+  letterCount: number
+  setGrow(k: number): void
+  update(t: number): void
   dispose(): void
 }
 
-function buildRoseMesh(atlas: THREE.CanvasTexture, name: string, rotOffset: number): RoseParts {
-  const count      = totalLetterCount()
-  const uvOffsets  = new Float32Array(count * 2)
-  const colors     = new Float32Array(count * 3)
-  const matrices   = new Float32Array(count * 16)
-  const dummy      = new THREE.Object3D()
-  const ZFwd       = new THREE.Vector3(0, 0, 1)
-  const tmpA       = new THREE.Vector3()
-  const tmpB       = new THREE.Vector3()
-  const tmpN       = new THREE.Vector3()
-  let idx          = 0
-  let letterCursor = 0
-
-  LAYERS.forEach((layer, layerIdx) => {
-    const layerT = layerIdx / (LAYERS.length - 1)
-    for (let pi = 0; pi < layer.n; pi++) {
-      const angle = (2 * Math.PI * pi / layer.n) + layer.off
-      for (let iu = 0; iu < GRID_U; iu++) {
-        for (let iv = 0; iv < GRID_V; iv++) {
-          const u  = (iu + 0.5) / GRID_U
-          const v  = (iv / (GRID_V - 1)) * 2 - 1
-          const lp = petalPt(u, v, layer.p)
-          const wp = rotY(lp, angle)
-          const eps = 0.001
-          tmpA.copy(petalPt(u + eps, v, layer.p)).sub(petalPt(u - eps, v, layer.p)).normalize()
-          tmpB.copy(petalPt(u, v + eps, layer.p)).sub(petalPt(u, v - eps, layer.p)).normalize()
-          tmpN.crossVectors(tmpA, tmpB).normalize()
-          const wn = rotY(tmpN, angle).normalize()
-          dummy.position.copy(wp)
-          dummy.quaternion.setFromUnitVectors(ZFwd, wn)
-          dummy.scale.setScalar(1)
-          dummy.updateMatrix()
-          dummy.matrix.toArray(matrices, idx * 16)
-          const ch         = name[letterCursor % name.length]!
-          const [uo, vo]   = charToGlyph(ch)
-          uvOffsets[idx * 2]     = uo
-          uvOffsets[idx * 2 + 1] = vo
-          letterCursor++
-          const baseCol = new THREE.Color()
-          baseCol.lerpColors(C_HEART, C_MID, layerT * 0.55 + u * 0.45)
-          baseCol.lerp(C_EDGE, Math.abs(v) * 0.38)
-          colors[idx * 3]     = baseCol.r
-          colors[idx * 3 + 1] = baseCol.g
-          colors[idx * 3 + 2] = baseCol.b
-          idx++
-        }
-      }
-    }
-  })
-
-  const baseGeo = new THREE.PlaneGeometry(0.075, 0.095)
-  baseGeo.setAttribute('aUVOffset',    new THREE.InstancedBufferAttribute(uvOffsets, 2))
-  baseGeo.setAttribute('aLetterColor', new THREE.InstancedBufferAttribute(colors, 3))
-  const brightnessUni = { value: 1.0 }
-  const material = new THREE.ShaderMaterial({
-    uniforms:       { uAtlas: { value: atlas }, uBrightness: brightnessUni },
-    vertexShader:   VERT,
-    fragmentShader: FRAG,
-    transparent:    true,
-    depthWrite:     true,
-    alphaTest:      0.05,
-    side:           THREE.DoubleSide,
-  })
-  const letterMesh = new THREE.InstancedMesh(baseGeo, material, count)
-  letterMesh.frustumCulled = false
-  letterMesh.renderOrder   = 2
-  const im = new THREE.Matrix4()
-  for (let i = 0; i < count; i++) {
-    im.fromArray(matrices, i * 16)
-    letterMesh.setMatrixAt(i, im)
-  }
-  letterMesh.instanceMatrix.needsUpdate = true
-
-  const backMat = new THREE.MeshBasicMaterial({ color: C_BACKING, side: THREE.DoubleSide, depthWrite: true })
-  const backingGroup = new THREE.Group()
-  const NU2 = 8, NV2 = 4
-  LAYERS.forEach((layer, layerIdx) => {
-    const rOrder = (LAYERS.length - 1 - layerIdx) * 2
-    for (let pi = 0; pi < layer.n; pi++) {
-      const angle = (2 * Math.PI * pi / layer.n) + layer.off
-      const verts: number[] = []
-      const inds:  number[] = []
-      for (let iu = 0; iu <= NU2; iu++) {
-        for (let iv = 0; iv <= NV2; iv++) {
-          const u  = iu / NU2
-          const v  = (iv / NV2) * 2 - 1
-          const pt = rotY(petalPt(u, v, layer.p), angle)
-          verts.push(pt.x, pt.y, pt.z)
-        }
-      }
-      for (let iu = 0; iu < NU2; iu++) {
-        for (let iv = 0; iv < NV2; iv++) {
-          const a = iu * (NV2 + 1) + iv
-          const b = iu * (NV2 + 1) + iv + 1
-          const c = (iu + 1) * (NV2 + 1) + iv
-          const d = (iu + 1) * (NV2 + 1) + iv + 1
-          inds.push(a, c, b, b, c, d)
-        }
-      }
-      const geo = new THREE.BufferGeometry()
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3))
-      geo.setIndex(inds)
-      const mesh = new THREE.Mesh(geo, backMat)
-      mesh.renderOrder = rOrder
-      backingGroup.add(mesh)
-    }
-  })
-
-  const heartGlow = makeGlow('#FF2E78', 2.2)
-  heartGlow.position.set(0, 0.3, 0.3)
-  const outerGlow = makeGlow('#FF6AAE', 4.0)
-  outerGlow.position.set(0, 0.5, -0.2)
-  outerGlow.renderOrder = 0
-  const light = new THREE.PointLight('#FF1060', 1.6, 10)
-  light.position.set(0, 0.5, 2.5)
-
-  const group = new THREE.Group()
-  group.rotation.y = rotOffset
-  group.add(backingGroup, letterMesh, heartGlow, outerGlow, light)
-
-  return {
-    group,
-    brightnessUni,
-    light,
-    dispose() {
-      baseGeo.dispose()
-      material.dispose()
-      backMat.dispose()
-      backingGroup.children.forEach(child => {
-        if (child instanceof THREE.Mesh) child.geometry.dispose()
-      })
-      heartGlow.material.dispose()
-      ;(heartGlow.material as THREE.SpriteMaterial).map?.dispose()
-      outerGlow.material.dispose()
-      ;(outerGlow.material as THREE.SpriteMaterial).map?.dispose()
-    },
-  }
+const TAU = Math.PI * 2
+const GOLD = Math.PI * (3 - Math.sqrt(5))
+const mix = (a: number, b: number, t: number): number => a + (b - a) * t
+const clamp01 = (x: number): number => Math.min(1, Math.max(0, x))
+const smooth = (a: number, b: number, x: number): number => {
+  const t = clamp01((x - a) / (b - a))
+  return t * t * (3 - 2 * t)
 }
 
-// ---------------------------------------------------------------------------
-// createFullBouquet
-// ---------------------------------------------------------------------------
+function rng(seed: number): () => number {
+  let s = seed >>> 0
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296)
+}
 
-export function createFullBouquet(
-  scene:     THREE.Scene,
-  _camera:   THREE.Camera,
-  guestName: string,
-  _cameraZ:  number,
-): BouquetHandle {
-  const atlas = buildAtlas()
-  const name  = guestName.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'ROSE'
+const PINK = {
+  shadow: new THREE.Color('#5c0529'),
+  heart: new THREE.Color('#ff1f70'),
+  mid: new THREE.Color('#ff6fae'),
+  edge: new THREE.Color('#ffd3e6'),
+}
+const GREEN = { dark: new THREE.Color('#06281d'), light: new THREE.Color('#2fa47c') }
+const SILK = new THREE.Color('#ff86b4')
+const CREAM = { dark: new THREE.Color('#a8747c'), light: new THREE.Color('#fff0e6') }
 
-  const bouquetGroup = new THREE.Group()
-  bouquetGroup.rotation.x = -0.25
-  scene.add(bouquetGroup)
+interface AtlasResult {
+  tex: THREE.CanvasTexture
+  cols: number
+  rows: number
+  count: number
+  dot: number
+}
 
-  // --- 7 roses: center + ring of 6 ---
-  const roseConfigs = [
-    { x: 0, y: 0, z: 0, scale: 1.5, rotY: 0 },
-    ...Array.from({ length: 6 }, (_, i) => {
-      const angle = i * Math.PI / 3
-      return {
-        x:     Math.cos(angle) * 1.9,
-        y:     Math.sin(angle) * 1.1 - 0.6,
-        z:     -Math.sin(angle * 0.7) * 0.4,
-        scale: 1.1,
-        rotY:  i * Math.PI / 3 * 0.4,
-      }
-    }),
-  ]
-
-  const roses: RoseParts[] = roseConfigs.map(cfg => {
-    const r = buildRoseMesh(atlas, name, cfg.rotY)
-    r.group.position.set(cfg.x, cfg.y, cfg.z)
-    r.group.scale.setScalar(cfg.scale)
-    bouquetGroup.add(r.group)
-    return r
+function makeAtlas(name: string): AtlasResult {
+  const joined = /[\u0590-\u08FF\uFB50-\uFEFF]/.test(name)
+  const glyphs = joined ? [name.trim()] : [...name.replace(/\s+/g, '')]
+  const cell = 64, cols = 8, rows = Math.max(1, Math.ceil((glyphs.length + 1) / cols))
+  const c = document.createElement('canvas')
+  c.width = cell * cols; c.height = cell * rows
+  const g = c.getContext('2d')!
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'
+  glyphs.forEach((ch, i) => {
+    let px = 56
+    g.font = `700 ${px}px ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace`
+    const w = g.measureText(ch).width
+    if (w > 58) { px *= 58 / w; g.font = `700 ${px}px sans-serif` }
+    g.fillText(ch, (i % cols + 0.5) * cell, (Math.floor(i / cols) + 0.54) * cell)
   })
+  const d = glyphs.length
+  g.beginPath(); g.arc((d % cols + 0.5) * cell, (Math.floor(d / cols) + 0.5) * cell, 22, 0, TAU); g.fill()
+  const tex = new THREE.CanvasTexture(c)
+  tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.anisotropy = 4
+  return { tex, cols, rows, count: glyphs.length, dot: d }
+}
 
-  // Ring roses start invisible; bloom in phase 4
-  for (let i = 1; i < roses.length; i++) roses[i]!.group.scale.setScalar(0)
+interface SurfaceOptions {
+  M: THREE.Matrix4
+  su?: number
+  sv?: number
+  size?: number
+  color: (u: number, v: number) => THREE.Color
+  birth: (u: number, v: number) => number
+  solid?: number
+  tint?: THREE.Color | null
+  flip?: number
+  rowGap?: number
+  colGap?: number
+}
 
-  // --- Baby's breath ---
-  const babyGeo = new THREE.BufferGeometry()
-  const babyPos = new Float32Array(400 * 3)
-  for (let i = 0; i < 400; i++) {
-    const r     = 1.4 + Math.random() * 1.5
-    const theta = Math.random() * Math.PI * 2
-    const phi   = Math.random() * Math.PI * 0.6
-    babyPos[i * 3]     = r * Math.sin(phi) * Math.cos(theta)
-    babyPos[i * 3 + 1] = r * Math.cos(phi) - 0.3
-    babyPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta) * 0.5
+class Builder {
+  private atlas: AtlasResult
+  private density: number
+  private next: number
+  L: { m: number[]; c: number[]; g: number[]; b: number[] }
+  S: { p: number[]; n: number[]; c: number[]; b: number[]; i: number[] }
+
+  constructor(atlas: AtlasResult, density: number) {
+    this.atlas = atlas; this.density = density; this.next = 0
+    this.L = { m: [], c: [], g: [], b: [] }
+    this.S = { p: [], n: [], c: [], b: [], i: [] }
   }
-  babyGeo.setAttribute('position', new THREE.BufferAttribute(babyPos, 3))
-  const babyMat = new THREE.PointsMaterial({ color: 0xFFFBF0, size: 0.06, transparent: true, opacity: 0.85, sizeAttenuation: true })
-  const baby    = new THREE.Points(babyGeo, babyMat)
-  baby.renderOrder = 1
-  bouquetGroup.add(baby)
 
-  // --- Eucalyptus leaves ---
-  const leavesGroup = new THREE.Group()
-  const leafMat  = new THREE.MeshBasicMaterial({ color: 0x3A6B4A, transparent: true, opacity: 0, side: THREE.DoubleSide })
-  const leafGeos: THREE.PlaneGeometry[] = []
-  for (let i = 0; i < 20; i++) {
-    const r     = 2.0 + Math.random() * 0.6
-    const theta = Math.random() * Math.PI * 2
-    const phi   = (0.4 + Math.random() * 0.5) * Math.PI
-    const lx    = r * Math.sin(phi) * Math.cos(theta)
-    const ly    = r * Math.cos(phi) - 0.3
-    const lz    = r * Math.sin(phi) * Math.sin(theta) * 0.5
-    const geo   = new THREE.PlaneGeometry(0.4 + Math.random() * 0.2, 0.18 + Math.random() * 0.08)
-    leafGeos.push(geo)
-    const leaf  = new THREE.Mesh(geo, leafMat)
-    leaf.position.set(lx, ly, lz)
-    leaf.lookAt(lx * 2, ly, lz * 2)
-    leaf.rotateX(Math.random() * 0.4 - 0.2)
-    leavesGroup.add(leaf)
+  letter(
+    p: THREE.Vector3, x: THREE.Vector3, y: THREE.Vector3, z: THREE.Vector3,
+    size: number, color: THREE.Color, birth: number, glyph?: number,
+  ): void {
+    const s = size
+    this.L.m.push(x.x * s, x.y * s, x.z * s, 0, y.x * s, y.y * s, y.z * s, 0, z.x, z.y, z.z, 0, p.x, p.y, p.z, 1)
+    this.L.c.push(color.r, color.g, color.b); this.L.b.push(birth)
+    this.L.g.push(glyph ?? (this.next++ % this.atlas.count))
   }
-  bouquetGroup.add(leavesGroup)
 
-  // --- Wrapping paper cone ---
-  const coneRows  = 12
-  const coneCols  = 20
-  const coneCount = coneRows * coneCols
-  const coneUVOff = new Float32Array(coneCount * 2)
-  const coneCols3 = new Float32Array(coneCount * 3)
-  const coneMats  = new Float32Array(coneCount * 16)
-  const coneC     = new THREE.Color('#FFF3E0')
-  const coneDummy = new THREE.Object3D()
-  let cIdx = 0, cLetter = 0
-  for (let row = 0; row < coneRows; row++) {
-    const t  = row / (coneRows - 1)
-    const cy = -3.5 + t * 2.5
-    const cr = t * 1.8
-    for (let col = 0; col < coneCols; col++) {
-      const angle   = (col / coneCols) * Math.PI * 2
-      const cx      = cr * Math.cos(angle)
-      const cz      = cr * Math.sin(angle)
-      const outward = new THREE.Vector3(Math.cos(angle), 0.3, Math.sin(angle)).normalize()
-      coneDummy.position.set(cx, cy, cz)
-      coneDummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), outward)
-      coneDummy.scale.setScalar(0.9)
-      coneDummy.updateMatrix()
-      coneDummy.matrix.toArray(coneMats, cIdx * 16)
-      const ch         = name[cLetter % name.length]!
-      const [cuo, cvo] = charToGlyph(ch)
-      coneUVOff[cIdx * 2]     = cuo
-      coneUVOff[cIdx * 2 + 1] = cvo
-      cLetter++
-      coneCols3[cIdx * 3]     = coneC.r
-      coneCols3[cIdx * 3 + 1] = coneC.g
-      coneCols3[cIdx * 3 + 2] = coneC.b
-      cIdx++
+  surface(fn: (u: number, v: number) => THREE.Vector3, options: SurfaceOptions): void {
+    const {
+      M, su = 14, sv = 14, size = 0.03, color, birth,
+      solid = 0.2, tint = null, flip = 1, rowGap = 0.98, colGap = 0.66,
+    } = options
+    const P = (u: number, v: number): THREE.Vector3 => fn(u, v).applyMatrix4(M)
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3(), e = 1e-3
+    const frame = (u: number, v: number): THREE.Vector3 => {
+      const p = P(u, v)
+      a.copy(P(Math.min(1, u + e), v)).sub(P(Math.max(-1, u - e), v))
+      b.copy(P(u, Math.min(1, v + e))).sub(P(u, Math.max(0, v - e)))
+      n.crossVectors(a, b)
+      if (n.lengthSq() < 1e-16) n.set(0, 1, 0)
+      n.normalize()
+      if (a.lengthSq() < 1e-16) a.set(1, 0, 0)
+      return p
     }
-  }
-  const coneGeo = new THREE.PlaneGeometry(0.075, 0.095)
-  coneGeo.setAttribute('aUVOffset',    new THREE.InstancedBufferAttribute(coneUVOff, 2))
-  coneGeo.setAttribute('aLetterColor', new THREE.InstancedBufferAttribute(coneCols3, 3))
-  const coneBriUni = { value: 0.0 }
-  const coneMat = new THREE.ShaderMaterial({
-    uniforms:       { uAtlas: { value: atlas }, uBrightness: coneBriUni },
-    vertexShader:   VERT,
-    fragmentShader: FRAG,
-    transparent:    true,
-    depthWrite:     false,
-    alphaTest:      0.05,
-    side:           THREE.DoubleSide,
-  })
-  const coneMesh = new THREE.InstancedMesh(coneGeo, coneMat, coneCount)
-  coneMesh.frustumCulled = false
-  coneMesh.renderOrder   = 1
-  const coneIM = new THREE.Matrix4()
-  for (let i = 0; i < coneCount; i++) {
-    coneIM.fromArray(coneMats, i * 16)
-    coneMesh.setMatrixAt(i, coneIM)
-  }
-  coneMesh.instanceMatrix.needsUpdate = true
-  bouquetGroup.add(coneMesh)
-
-  // --- Ribbon bow ---
-  const ribbonMat = new THREE.MeshBasicMaterial({ color: 0xC8A87A, transparent: true, opacity: 0 })
-  const ribbonGroup = new THREE.Group()
-  ribbonGroup.position.set(0, -1, 0)
-  const leftLoop  = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.07, 8, 20), ribbonMat)
-  leftLoop.position.set(-0.3, 0, 0.1)
-  leftLoop.rotation.set(0.3, 0.2, 0.4)
-  const rightLoop = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.07, 8, 20), ribbonMat)
-  rightLoop.position.set(0.3, 0, 0.1)
-  rightLoop.rotation.set(0.3, -0.2, -0.4)
-  const leftTail  = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.06), ribbonMat)
-  leftTail.position.set(-0.35, -0.4, 0.05)
-  leftTail.rotation.z = -0.3
-  const rightTail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.06), ribbonMat)
-  rightTail.position.set(0.35, -0.4, 0.05)
-  rightTail.rotation.z = 0.3
-  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), ribbonMat)
-  ribbonGroup.add(leftLoop, rightLoop, leftTail, rightTail, knot)
-  bouquetGroup.add(ribbonGroup)
-
-  // --- Gift tag ---
-  const tagCanvas = document.createElement('canvas')
-  tagCanvas.width  = 128
-  tagCanvas.height = 64
-  const tctx = tagCanvas.getContext('2d')!
-  tctx.fillStyle = '#FFF8F0'
-  tctx.fillRect(0, 0, 128, 64)
-  tctx.strokeStyle = '#C8A87A'
-  tctx.lineWidth = 2
-  tctx.strokeRect(2, 2, 124, 60)
-  tctx.fillStyle = '#5D3A1A'
-  tctx.font = "italic 14px Georgia, serif"
-  tctx.textAlign = 'center'
-  tctx.textBaseline = 'middle'
-  tctx.fillText(`for ${guestName.slice(0, 12)}`, 64, 32)
-  const tagTex = new THREE.CanvasTexture(tagCanvas)
-  const tagGeo = new THREE.PlaneGeometry(0.6, 0.3)
-  const tagMat = new THREE.MeshBasicMaterial({ map: tagTex, transparent: true, side: THREE.DoubleSide, opacity: 0 })
-  const tag    = new THREE.Mesh(tagGeo, tagMat)
-  tag.position.set(0.5, -1.6, 0.2)
-  const stringGeo = new THREE.CylinderGeometry(0.005, 0.005, 0.5, 4)
-  const stringMat = new THREE.MeshBasicMaterial({ color: 0xC8A87A, transparent: true, opacity: 0 })
-  const tagString = new THREE.Mesh(stringGeo, stringMat)
-  tagString.position.set(0.5, -1.35, 0.2)
-  bouquetGroup.add(tag, tagString)
-
-  // --- Letter rain (phase 1, 0–3s) ---
-  const rainGroup  = new THREE.Group()
-  scene.add(rainGroup)
-  const rainGeo  = new THREE.PlaneGeometry(0.12, 0.14)
-  const rainMat  = new THREE.MeshBasicMaterial({ map: atlas, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false })
-  interface RainPlane { mesh: THREE.Mesh; vy: number }
-  const rainPlanes: RainPlane[] = []
-  for (let i = 0; i < 200; i++) {
-    const m = new THREE.Mesh(rainGeo, rainMat)
-    m.position.set((Math.random() - 0.5) * 10, 3 + Math.random() * 4, (Math.random() - 0.5) * 4)
-    m.rotation.z = Math.random() * Math.PI * 2
-    rainPlanes.push({ mesh: m, vy: 1.5 + Math.random() * 1.5 })
-    rainGroup.add(m)
-  }
-  bouquetGroup.visible = false
-
-  let disposed    = false
-  let windActive  = false
-  let windStart   = 0
-  let lastElapsed = 0
-
-  return {
-    tick(elapsed: number) {
-      if (disposed) return
-      const dt = Math.min(elapsed - lastElapsed, 0.1)
-      lastElapsed = elapsed
-
-      // Phase 1: letter rain (0–3s)
-      if (elapsed < 3) {
-        rainGroup.visible = true
-        for (const { mesh, vy } of rainPlanes) {
-          mesh.position.y -= vy * dt
-          if (mesh.position.y < -4) mesh.position.y = 5
-        }
-      } else {
-        rainGroup.visible = false
-        bouquetGroup.visible = true
-      }
-
-      // Phase 2: center rose scales in (3–8s)
-      if (elapsed >= 3 && elapsed <= 8) {
-        const t = easeOut3(clamp01((elapsed - 3) / 5))
-        roses[0]!.group.scale.setScalar(lerp(0, 1.5, t))
-      }
-
-      // Phase 3: accessories fade in (8–10s)
-      if (elapsed >= 8 && elapsed <= 11) {
-        const t = clamp01((elapsed - 8) / 2)
-        leafMat.opacity     = t * 0.85
-        coneBriUni.value    = t * 0.9
-        ribbonMat.opacity   = t * 0.9
-        tagMat.opacity      = t
-        stringMat.opacity   = t
-      } else if (elapsed > 11) {
-        leafMat.opacity   = 0.85
-        coneBriUni.value  = 0.9
-        ribbonMat.opacity = 0.9
-        tagMat.opacity    = 1
-        stringMat.opacity = 1
-      }
-
-      // Phase 4: ring roses bloom (11–19s), staggered 1.2s each
-      for (let i = 1; i <= 6; i++) {
-        const bs = 11 + (i - 1) * 1.2
-        if (elapsed >= bs) {
-          const t = easeOut3(clamp01((elapsed - bs) / 1.0))
-          roses[i]!.group.scale.setScalar(lerp(0, 1.1, t))
-          if (elapsed < bs + 0.6) {
-            const pt = (elapsed - bs) / 0.6
-            roses[i]!.light.intensity = pt < 0.3 ? (pt / 0.3) * 3 : 3 - ((pt - 0.3) / 0.7) * (3 - 0.8)
-          } else {
-            roses[i]!.light.intensity = 0.8
+    if (solid > 0) {
+      const base = this.S.p.length / 3
+      for (let j = 0; j <= sv; j++) {
+        for (let i = 0; i <= su; i++) {
+          const u = i / su * 2 - 1, v = j / sv, p = frame(u, v)
+          const col = color(u, v); if (tint) col.multiply(tint)
+          this.S.p.push(p.x, p.y, p.z); this.S.n.push(n.x, n.y, n.z)
+          this.S.c.push(col.r * solid, col.g * solid, col.b * solid); this.S.b.push(birth(u, v))
+          if (i < su && j < sv) {
+            const q = base + j * (su + 1) + i
+            this.S.i.push(q, q + 1, q + su + 1, q + 1, q + su + 2, q + su + 1)
           }
         }
       }
-
-      // Phase 5: steady breathing (19+s)
-      if (elapsed >= 19) {
-        bouquetGroup.scale.setScalar(1 + 0.015 * Math.sin(elapsed * 1.5))
-        bouquetGroup.rotation.y = elapsed * 0.0003
+    }
+    const step = size / Math.sqrt(this.density)
+    let len = 0, prev = P(0, 0)
+    for (let k = 1; k <= 24; k++) { const q = P(0, k / 24); len += q.distanceTo(prev); prev = q }
+    const nRows = Math.max(2, Math.round(len / (step * rowGap)))
+    for (let r = 0; r < nRows; r++) {
+      const v = (r + 0.5) / nRows
+      let w = 0; prev = P(-1, v)
+      for (let k = 1; k <= 16; k++) { const q = P(k / 8 - 1, v); w += q.distanceTo(prev); prev = q }
+      const nCols = Math.max(1, Math.round(w / (step * colGap)))
+      for (let ci = 0; ci < nCols; ci++) {
+        const u = flip * ((ci + 0.5) / nCols * 2 - 1)
+        const p = frame(u, v)
+        const xv = a.clone().normalize().multiplyScalar(flip)
+        const zv = n.clone()
+        const yv = new THREE.Vector3().crossVectors(zv, xv)
+        this.letter(p, xv, yv, zv, step, color(u, v), birth(u, v))
       }
+    }
+  }
+}
 
-      // Tag pendulum
-      if (elapsed >= 8) {
-        tag.rotation.z = Math.sin(elapsed * 1.4) * 0.12
-      }
+interface RoseOptions {
+  petals?: number
+  size?: number
+  t0?: number
+  t1?: number
+  seed?: number
+}
 
-      // Brightness pulse for all roses
-      const brightness = 0.88 + 0.12 * Math.sin(elapsed * 2.1)
-      for (const r of roses) r.brightnessUni.value = brightness
+function addRose(B: Builder, M: THREE.Matrix4, { petals = 30, size = 0.03, t0 = 0, t1 = 1, seed = 1 }: RoseOptions): void {
+  const R = rng(seed), c = new THREE.Color()
+  for (let i = 0; i < petals; i++) {
+    const o = i / (petals - 1), ang = i * GOLD + R() * 0.25
+    const reach = mix(0.07, 1.06, Math.pow(o, 0.9)) * (0.95 + R() * 0.1)
+    const height = mix(0.6, 0.12, Math.pow(o, 0.7)), sink = mix(0.02, -0.2, o)
+    const half = mix(1.5, 0.62, Math.pow(o, 0.45)), curl = mix(0.02, 0.2, o), wob = R() * TAU, amp = 0.012 + 0.03 * o
+    const fn = (u: number, v: number): THREE.Vector3 => {
+      const top = 1 - 0.2 * Math.pow(Math.abs(u), 2.6) + 0.03 * Math.cos(u * 5 + wob) * o
+      const s = v * top, open = Math.sin(s * Math.PI * 0.5)
+      const bud = 1 - 0.6 * smooth(0.45, 1, s) * (1 - smooth(0.0, 0.3, o))
+      const r = 0.02 + reach * bud * mix(Math.pow(open, 0.55), s, smooth(0.1, 0.8, o))
+      const lip = smooth(0.72, 1, s)
+      const cup = 0.1 * (1 - u * u) * o * Math.sin(s * Math.PI)
+      const y = sink + height * Math.pow(s, mix(0.8, 0.62, o)) + 0.1 * o * u * u * s - cup - curl * lip * lip + amp * Math.sin(u * 7 + wob) * s * s
+      const w2 = half * (0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, s * 0.72 + 0.12)))
+      const th = ang + u * w2
+      return new THREE.Vector3(Math.cos(th) * (r + lip * 0.05 * o), y, Math.sin(th) * (r + lip * 0.05 * o))
+    }
+    const start = mix(t0, t1, o * 0.82)
+    B.surface(fn, {
+      M, size, solid: 0.3, tint: SILK, flip: -1, su: 18, sv: 14,
+      color: (_u, v) => {
+        c.copy(PINK.heart).lerp(PINK.mid, smooth(0.15, 0.75, o))
+        c.lerp(PINK.edge, smooth(0.7, 1, v) * mix(0.25, 0.7, o))
+        return c.lerp(PINK.shadow, (1 - smooth(0.05, 0.62, v)) * 0.85)
+      },
+      birth: (_u, v) => start + (t1 - t0) * 0.16 * v,
+    })
+  }
+}
 
-      // Wind scatter
-      if (windActive) {
-        const we = elapsed - windStart
-        bouquetGroup.position.y += 0.004 * Math.min(we * 2, 1)
-        const sc = bouquetGroup.scale.x * Math.pow(0.998, dt * 60)
-        bouquetGroup.scale.setScalar(sc)
-      }
+const VERT = /* glsl */`
+  attribute vec3 aColor; attribute float aGlyph; attribute float aBirth;
+  uniform float uGrow, uTime; uniform vec2 uGrid; varying vec2 vUv; varying vec3 vC; varying float vA;
+  float h(float n){ return fract(sin(n) * 43758.5453); }
+  void main(){
+    float id = aBirth * 913.7 + instanceMatrix[3].x * 37.0 + instanceMatrix[3].z * 71.0;
+    float k = smoothstep(aBirth, aBirth + 0.045, uGrow * 1.06);
+    vec4 wp = instanceMatrix * vec4(position * mix(2.2, 1.0, k), 1.0);
+    float f = 1.0 - k;
+    wp.xyz += vec3((h(id) - 0.5) * 1.6, 1.6 + h(id + 2.0) * 1.2, (h(id + 5.0) - 0.5) * 1.6) * f * f;
+    vec4 mv = modelViewMatrix * wp;
+    vec3 n = normalize(normalMatrix * mat3(instanceMatrix) * vec3(0.0, 0.0, 1.0));
+    vec3 vd = normalize(-mv.xyz); if (dot(n, vd) < 0.0) n = -n;
+    float key = 0.5 + 0.5 * dot(n, normalize(vec3(-0.35, 0.85, 0.55)));
+    float rim = pow(1.0 - abs(dot(n, vd)), 3.0);
+    float tw = 0.94 + 0.06 * sin(uTime * 2.0 + id);
+    vC = aColor * (0.34 + 1.2 * key * key + 0.4 * rim) * tw; vA = smoothstep(0.0, 0.35, k);
+    vUv = (vec2(mod(aGlyph, uGrid.x), uGrid.y - 1.0 - floor(aGlyph / uGrid.x)) + uv) / uGrid;
+    gl_Position = projectionMatrix * mv;
+  }`
+
+const FRAG = /* glsl */`
+  uniform sampler2D uMap; uniform vec2 uGrid; varying vec2 vUv; varying vec3 vC; varying float vA;
+  void main(){
+    vec2 q = vUv; if (!gl_FrontFacing) { float c = floor(q.x * uGrid.x); q.x = (2.0 * c + 1.0) / uGrid.x - q.x; }
+    float a = texture2D(uMap, q).a * vA; if (a < 0.08) discard;
+    gl_FragColor = vec4(vC, a);
+    #include <colorspace_fragment>
+  }`
+
+const SVERT = /* glsl */`
+  attribute vec3 aColor; attribute float aBirth; uniform float uGrow; varying vec3 vC; varying float vK;
+  void main(){ vec3 n = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    if (dot(n, -mv.xyz) < 0.0) n = -n; float key = 0.5 + 0.5 * dot(n, normalize(vec3(-0.35, 0.85, 0.55)));
+    vC = aColor * (0.2 + 1.2 * key * key); vK = uGrow * 1.06 - aBirth - 0.04; gl_Position = projectionMatrix * mv; }`
+
+const SFRAG = /* glsl */`
+  varying vec3 vC; varying float vK; void main(){ if (vK < 0.0) discard; gl_FragColor = vec4(vC, 1.0);
+    #include <colorspace_fragment>
+  }`
+
+export function createLetterBouquet({ name = 'Sara', quality = 1, tag: tagParam, roses = 7 }: {
+  name?: string
+  quality?: number
+  tag?: string
+  roses?: number
+} = {}): BouquetHandle {
+  void tagParam  // tagParam reserved for future use; display is name-based
+  const atlas = makeAtlas(name), B = new Builder(atlas, quality), R = rng(7)
+  const place = (pos: THREE.Vector3, dir: THREE.Vector3, s: number, spin = 0): THREE.Matrix4 =>
+    new THREE.Matrix4().compose(
+      pos,
+      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize())
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spin)),
+      new THREE.Vector3(s, s, s),
+    )
+  const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z)
+  const I = new THREE.Matrix4(), c = new THREE.Color()
+
+  // Roses: one large rose in front, six around it in a honeycomb dome
+  const heads: Array<{ p: THREE.Vector3; d: THREE.Vector3; s: number }> = [
+    { p: V(0, 0.52, 0.5), d: V(0, 0.8, 0.85), s: 0.6 },
+  ];
+  ([[-0.47, 0.0, 0.5], [0.89, 0.5, 0.08], [0.44, 1.02, -0.12], [-0.89, 0.5, 0.08], [0.47, 0.0, 0.5], [-0.44, 1.02, -0.12]] as [number, number, number][])
+    .slice(0, Math.max(0, roses - 1))
+    .forEach(([x, y, z]) => heads.push({ p: V(x, y, z), d: V(x * 0.75, 0.62 + y * 0.45, 0.85 + z * 0.3), s: 0.47 }))
+  heads.forEach((h, i) => addRose(B, place(h.p, h.d, h.s, i * 1.3), { petals: i ? 27 : 34, size: i ? 0.025 : 0.024, seed: 11 + i, t0: i ? 0.5 + i * 0.05 : 0.0, t1: i ? 0.64 + i * 0.05 : 0.3 }))
+
+  // Stems
+  heads.forEach((h) => {
+    const curve = new THREE.QuadraticBezierCurve3(
+      h.p.clone().add(V(0, -0.05, 0)),
+      V(h.p.x * 0.5, -0.3, h.p.z * 0.4),
+      V(h.p.x * 0.06, -1.35, h.p.z * 0.06),
+    )
+    B.surface((u, v) => { const p = curve.getPoint(v), a = u * Math.PI; return p.add(V(Math.cos(a) * 0.022, 0, Math.sin(a) * 0.022)) }, {
+      M: I, su: 6, sv: 14, size: 0.03, solid: 0.35,
+      color: (_u, v) => c.copy(GREEN.light).lerp(GREEN.dark, v * 0.7),
+      birth: (_u, v) => 0.3 + 0.12 * v,
+    })
+  })
+
+  // Eucalyptus leaves
+  for (let i = 0; i < 84; i++) {
+    const a = i / 84 * TAU + R() * 0.12, rr = 0.8 + 0.27 * R(), low = smooth(0.1, -0.9, Math.sin(a))
+    const pos = V(Math.cos(a) * 1.36 * rr * mix(1, 0.78, low), 0.5 + Math.sin(a) * mix(1.02, 0.86, low) * rr, -0.12 + 0.2 * R() - 0.1 * low)
+    const M2 = place(pos, V(Math.cos(a) * 0.7 + R() - 0.5, 0.45 + R() * 0.7, 0.5 + R() * 0.7), 0.06 + 0.045 * R()), b0 = 0.34 + 0.16 * R()
+    B.surface((u, v) => { const t = u * Math.PI, r2 = Math.max(0.02, v); return V(Math.cos(t) * r2, 0.45 * r2 * r2, Math.sin(t) * r2 * 0.9) }, {
+      M: M2, su: 14, sv: 3, size: 0.026, solid: 0.45,
+      color: (_u, v) => c.copy(GREEN.dark).lerp(GREEN.light, 0.12 + 0.75 * v * v),
+      birth: () => b0,
+    })
+  }
+
+  // Baby's breath
+  const n0 = Math.round(520 * quality), up = V(0, 0, 1), xx = V(1, 0, 0), yy = V(0, 1, 0)
+  for (let i = 0; i < n0; i++) {
+    const a = (R() * 1.24 - 0.12) * Math.PI, rr = 0.55 + 0.6 * Math.sqrt(R())
+    const p = V(Math.cos(a) * 1.2 * rr, 0.5 + Math.sin(a) * 0.98 * rr, -0.35 + 0.3 * R()), b0 = 0.4 + 0.2 * R()
+    for (let k = 0; k < 4; k++)
+      B.letter(p.clone().add(V((R() - 0.5) * 0.05, (R() - 0.5) * 0.05, (R() - 0.5) * 0.05)), xx, yy, up, 0.011 + R() * 0.009, c.copy(CREAM.light).multiplyScalar(0.55 + 0.4 * R()), b0, atlas.dot)
+  }
+
+  // Wrapping paper
+  const paper = (a0: number, spread: number, top: number, flare: number, folds: number) => (u: number, v: number): THREE.Vector3 => {
+    const a = a0 + u * spread, f = 0.045 * v * (Math.sin(a * folds) + 0.5 * Math.sin(a * folds * 0.5 + 1))
+    const r = 0.12 + flare * Math.pow(v, 1.12) + f, y = -0.98 + v * (0.98 + top + 0.1 * Math.cos(u * 2.6) + 0.025 * Math.sin(u * 19))
+    return V(Math.cos(a) * r, y, Math.sin(a) * r * 0.62)
+  }
+  const paperColor = (folds: number) => (_u: number, v: number): THREE.Color =>
+    c.copy(CREAM.dark).lerp(CREAM.light, clamp01(0.18 + 0.42 * v + 0.34 * Math.sin(_u * folds)))
+  const sheet = (a0: number, spread: number, top: number, flare: number, folds: number, solid: number, b0: number): void =>
+    B.surface(paper(a0, spread, top, flare, folds), { M: I, su: 70, sv: 16, size: 0.027, solid, color: paperColor(folds * spread), birth: (_u, v) => b0 + 0.18 * v })
+  sheet(-Math.PI / 2, 1.7, 0.62, 1.22, 11, 0.07, 0.34)
+  sheet(Math.PI - 0.5, 0.9, -0.02, 1.0, 13, 0.1, 0.37)
+  sheet(0.5, 0.9, -0.02, 1.0, 13, 0.1, 0.39)
+  sheet(Math.PI / 2 + 0.2, 0.95, -0.4, 0.66, 15, 0.14, 0.41)
+  B.surface((u, v) => { const a = u * Math.PI, r2 = 0.12 + 0.24 * Math.pow(v, 0.85) + 0.025 * Math.sin(a * 11) * v; return V(Math.cos(a) * r2, -0.98 - v * (0.66 + 0.03 * Math.sin(a * 5)), Math.sin(a) * r2 * 0.75) }, {
+    M: I, su: 70, sv: 8, size: 0.027, solid: 0.14, flip: -1,
+    color: (u, v) => c.copy(CREAM.dark).lerp(CREAM.light, clamp01(0.3 + 0.3 * Math.sin(u * 34.5) - 0.2 * v)),
+    birth: (_u, v) => 0.42 + 0.1 * v,
+  })
+
+  // Satin ribbon
+  const satin = (k: number) => (u: number, v: number): THREE.Color => c.copy(CREAM.light).multiplyScalar(clamp01(0.74 + 0.26 * Math.sin(v * k + u * 1.2)))
+  B.surface((u, v) => { const a = u * Math.PI; return V(Math.cos(a) * 0.16, -0.91 - v * 0.14, Math.sin(a) * 0.13) }, { M: I, su: 24, sv: 3, size: 0.02, solid: 0.35, color: satin(3), birth: () => 0.5 });
+  ([-1, 1] as const).forEach((s) => {
+    B.surface((u, v) => { const t = v * TAU, w2 = 0.06 + 0.1 * Math.sin(t / 2); const q2 = Math.sin(t / 2); return V(s * (0.29 * (1 - Math.cos(t)) - 0.03 * q2), -0.97 + 0.04 * (1 - Math.cos(t)) + 0.15 * Math.sin(t) * (0.45 + 0.55 * q2) + u * w2 * 0.62, 0.24 - 0.02 * Math.sin(t) + u * w2 * 0.8) }, { M: I, su: 5, sv: 40, size: 0.02, solid: 0.4, color: satin(8), birth: (_u, v) => 0.5 + 0.08 * v })
+    B.surface((u, v) => V(s * (0.03 + 0.3 * v + 0.035 * Math.sin(v * 6)) + u * (0.05 + 0.02 * v), -0.98 - v * 0.88 + (v > 0.94 ? Math.abs(u) * -0.05 : 0), 0.22 + 0.05 * Math.sin(v * 7)), { M: I, su: 6, sv: 24, size: 0.02, solid: 0.4, color: satin(9), birth: (_u, v) => 0.54 + 0.08 * v })
+  })
+  B.surface((u, v) => { const t = u * Math.PI, f = 0.05 + v * (Math.PI - 0.1); return V(Math.cos(t) * Math.sin(f) * 0.075, -0.97 + Math.cos(f) * 0.075, 0.24 + Math.sin(t) * Math.sin(f) * 0.05) }, { M: I, su: 14, sv: 8, size: 0.018, solid: 0.4, color: satin(4), birth: () => 0.6 })
+
+  // GPU objects — shared uniforms so setGrow updates both meshes
+  const uniforms = {
+    uGrow: { value: 0 },
+    uTime: { value: 0 },
+    uMap: { value: atlas.tex },
+    uGrid: { value: new THREE.Vector2(atlas.cols, atlas.rows) },
+  }
+  const sg = new THREE.BufferGeometry()
+  sg.setAttribute('position', new THREE.Float32BufferAttribute(B.S.p, 3))
+  sg.setAttribute('normal', new THREE.Float32BufferAttribute(B.S.n, 3))
+  sg.setAttribute('aColor', new THREE.Float32BufferAttribute(B.S.c, 3))
+  sg.setAttribute('aBirth', new THREE.Float32BufferAttribute(B.S.b, 1))
+  sg.setIndex(B.S.i)
+  const solid = new THREE.Mesh(sg, new THREE.ShaderMaterial({
+    vertexShader: SVERT, fragmentShader: SFRAG, uniforms,
+    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 40,
+  }))
+  const count = B.L.b.length, lg = new THREE.PlaneGeometry(1, 1)
+  lg.setAttribute('aColor', new THREE.InstancedBufferAttribute(new Float32Array(B.L.c), 3))
+  lg.setAttribute('aGlyph', new THREE.InstancedBufferAttribute(new Float32Array(B.L.g), 1))
+  lg.setAttribute('aBirth', new THREE.InstancedBufferAttribute(new Float32Array(B.L.b), 1))
+  const letters = new THREE.InstancedMesh(lg, new THREE.ShaderMaterial({
+    vertexShader: VERT, fragmentShader: FRAG, uniforms,
+    side: THREE.DoubleSide, transparent: true, depthWrite: false,
+  }), count)
+  letters.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(B.L.m), 16)
+  letters.frustumCulled = solid.frustumCulled = false
+  letters.renderOrder = 2
+
+  // Gift tag
+  const tc = document.createElement('canvas'); tc.width = 640; tc.height = 280
+  const gx = tc.getContext('2d')!
+  gx.fillStyle = '#1a0610'; gx.strokeStyle = '#ffe9dc'; gx.lineWidth = 9
+  gx.beginPath()
+  if (typeof (gx as { roundRect?: unknown }).roundRect === 'function') {
+    (gx as unknown as CanvasRenderingContext2D & { roundRect(x: number, y: number, w: number, h: number, r: number): void }).roundRect(10, 10, 620, 260, 38)
+  } else {
+    gx.rect(10, 10, 620, 260)
+  }
+  gx.fill(); gx.stroke()
+  gx.beginPath(); gx.arc(64, 140, 16, 0, TAU); gx.stroke()
+  gx.fillStyle = '#ffe9dc'; gx.textAlign = 'center'; gx.textBaseline = 'middle'
+  // "for" label above, name below
+  gx.font = '400 52px Fraunces, Georgia, serif'
+  gx.fillStyle = 'rgba(255,233,220,0.65)'
+  gx.fillText('for', 350, 95)
+  gx.fillStyle = '#ffe9dc'
+  let npx = 88; gx.font = `600 ${npx}px Fraunces, Georgia, serif`
+  const nw2 = gx.measureText(name).width
+  if (nw2 > 490) { npx *= 490 / nw2; gx.font = `600 ${npx}px Fraunces, Georgia, serif` }
+  gx.fillText(name, 350, 175)
+  const tt = new THREE.CanvasTexture(tc); tt.colorSpace = THREE.SRGBColorSpace; tt.anisotropy = 8
+  tt.generateMipmaps = true; tt.minFilter = THREE.LinearMipmapLinearFilter
+  const pivot = new THREE.Group(); pivot.position.set(0.06, -1.0, 0.32)
+  const card = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.28), new THREE.MeshBasicMaterial({ map: tt, transparent: true, side: THREE.DoubleSide }))
+  card.position.set(0.47, -0.3, 0.06); card.rotation.z = -0.32
+  const string = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([V(0, 0, 0), V(0.12, -0.16, 0.05), V(0.29, -0.24, 0.06)]),
+    new THREE.LineBasicMaterial({ color: '#ffe9dc' }),
+  )
+  pivot.add(card, string)
+
+  const group = new THREE.Group(); group.add(solid, letters, pivot)
+
+  return {
+    group, letterCount: count,
+    setGrow(k: number) {
+      uniforms.uGrow.value = k
+      const a = smooth(0.6, 0.68, k)
+      pivot.visible = a > 0
+      ;(card.material as THREE.MeshBasicMaterial).opacity = a
     },
-
-    startWindSpiral() {
-      windActive = true
-      windStart  = lastElapsed
+    update(t: number) {
+      uniforms.uTime.value = t
+      pivot.rotation.z = Math.sin(t * 1.3) * 0.06
     },
-
     dispose() {
-      if (disposed) return
-      disposed = true
-      scene.remove(bouquetGroup)
-      scene.remove(rainGroup)
-
-      for (const r of roses) r.dispose()
-      atlas.dispose()
-
-      babyGeo.dispose()
-      babyMat.dispose()
-
-      leafMat.dispose()
-      for (const g of leafGeos) g.dispose()
-
-      coneGeo.dispose()
-      coneMat.dispose()
-
-      ;[leftLoop, rightLoop, leftTail, rightTail, knot].forEach(m => m.geometry.dispose())
-      ribbonMat.dispose()
-
-      tagGeo.dispose()
-      tagTex.dispose()
-      tagMat.dispose()
-      stringGeo.dispose()
-      stringMat.dispose()
-      rainGeo.dispose()
-      rainMat.dispose()
+      sg.dispose(); lg.dispose()
+      ;(solid.material as THREE.ShaderMaterial).dispose()
+      ;(letters.material as THREE.ShaderMaterial).dispose()
+      letters.dispose(); atlas.tex.dispose(); tt.dispose()
+      card.geometry.dispose()
+      ;(card.material as THREE.MeshBasicMaterial).dispose()
+      string.geometry.dispose()
+      ;(string.material as THREE.LineBasicMaterial).dispose()
     },
   }
 }

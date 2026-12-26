@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { lookupGuest } from '../../crypto/lookup'
 import { isValidDate } from '../../utils/dates'
 import { COPY, LOGIN_SONG } from '../../config'
-import type { DecryptedGuest } from '../../types'
+import type { AudioEngineInterface, DecryptedGuest } from '../../types'
+import { AudioEngine } from '../../audio/AudioEngine'
 import { AmbientPlayer } from '../../audio/SongPlayer'
 import { BirthdayInput } from './BirthdayInput'
 import { StarGlow } from './StarGlow'
 import styles from './LoginPage.module.css'
 
 interface LoginPageProps {
-  onGuestFound: (guest: DecryptedGuest, audioCtx: AudioContext, starNDC: { x: number; y: number }) => void
+  onGuestFound: (guest: DecryptedGuest, audioCtx: AudioContext, audioEngine: AudioEngineInterface, starNDC: { x: number; y: number }) => void
   state: 'idle' | 'looking' | 'error'
 }
 
@@ -32,7 +33,6 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const solarRef = useRef<import('../../three/solarSystem').SolarSystemHandle | null>(null)
   const ambientRef = useRef<AmbientPlayer | null>(null)
-  const ambientStartedRef = useRef(false)
 
   // Use prop state to drive flicker when parent signals error
   const effectiveState = localState !== 'idle' ? localState : state
@@ -53,6 +53,18 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
   useEffect(() => {
     const t = setTimeout(() => setShowHint(false), 4000)
     return () => clearTimeout(t)
+  }, [])
+
+  // Start ambient music on mount. AmbientPlayer tries autoplay immediately
+  // and retries on the first gesture if blocked. Cleanup disposes on unmount
+  // (or on StrictMode double-mount so the second mount starts a fresh player).
+  useEffect(() => {
+    const player = new AmbientPlayer(LOGIN_SONG.file, LOGIN_SONG.volume, LOGIN_SONG.fadeIn)
+    ambientRef.current = player
+    return () => {
+      player.dispose()
+      if (ambientRef.current === player) ambientRef.current = null
+    }
   }, [])
 
   // Solar system
@@ -83,13 +95,6 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
     yyyyRef.current = yyyy
   }
 
-  // Start ambient music on first user interaction (iOS: must be in a gesture handler)
-  function startAmbientOnce() {
-    if (ambientStartedRef.current) return
-    ambientStartedRef.current = true
-    ambientRef.current = new AmbientPlayer(LOGIN_SONG.file, LOGIN_SONG.volume, LOGIN_SONG.fadeIn)
-  }
-
   function handleSubmit() {
     if (isLooking) return
 
@@ -98,7 +103,6 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
       audioCtxRef.current = new AudioContext()
     }
     void audioCtxRef.current.resume()
-    startAmbientOnce()
 
     // 2. Parse birthday fields
     const dd = parseInt(ddRef.current, 10)
@@ -131,6 +135,11 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
         const capturedCtx = audioCtxRef.current!
         const capturedNDC = starNDC
 
+        // Create AudioEngine and start the main mp3 immediately so it plays
+        // during the flight animation before ShowPage mounts.
+        const audioEngine = new AudioEngine(capturedCtx)
+        audioEngine.startMovement('sugarPlum')
+
         function onApproachEarth() {
           // Fade to white over 1.4s, then hand off to ShowPage
           const start = performance.now()
@@ -143,7 +152,7 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
             } else {
               solarRef.current?.dispose()
               solarRef.current = null
-              onGuestFound(capturedGuest, capturedCtx, capturedNDC)
+              onGuestFound(capturedGuest, capturedCtx, audioEngine, capturedNDC)
             }
           }
           flightRafRef.current = requestAnimationFrame(fadeWhite)
@@ -152,7 +161,7 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
         if (solarRef.current) {
           solarRef.current.startFlight(onApproachEarth)
         } else {
-          onGuestFound(capturedGuest, capturedCtx, capturedNDC)
+          onGuestFound(capturedGuest, capturedCtx, audioEngine, capturedNDC)
         }
       } else {
         setLocalState('error')
@@ -168,7 +177,7 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div className={styles.root} onPointerDown={startAmbientOnce}>
+    <div className={styles.root}>
       {/* Solar system canvas — full screen behind everything */}
       <canvas ref={canvasRef} className={styles.solarCanvas} aria-hidden="true" />
 

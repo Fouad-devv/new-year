@@ -7,7 +7,6 @@ import type { SongConfig } from '../config'
  */
 export class SongPlayer {
   private readonly ctx: AudioContext
-  private readonly out: AudioNode          // connect output here
   private readonly cfg: SongConfig
 
   private buf: AudioBuffer | null = null
@@ -19,7 +18,6 @@ export class SongPlayer {
 
   constructor(ctx: AudioContext, out: AudioNode, cfg: SongConfig) {
     this.ctx = ctx
-    this.out = out
     this.cfg = cfg
 
     this.gainNode = ctx.createGain()

@@ -5,7 +5,6 @@ import { COPY } from '../../config'
 import type { DecryptedGuest } from '../../types'
 import { BirthdayInput } from './BirthdayInput'
 import { StarGlow } from './StarGlow'
-import { Snow } from './Snow'
 import styles from './LoginPage.module.css'
 
 interface LoginPageProps {
@@ -17,12 +16,18 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
   const [name, setName] = useState('')
   const [localState, setLocalState] = useState<'idle' | 'looking' | 'error'>('idle')
   const [flickering, setFlickering] = useState(false)
+  const [exploreMode, setExploreMode] = useState(false)
+  const [planetLabel, setPlanetLabel] = useState('')
+  const [planetLabelOpacity, setPlanetLabelOpacity] = useState(0)
+  const [showHint, setShowHint] = useState(true)
 
   const ddRef = useRef('')
   const mmRef = useRef('')
   const yyyyRef = useRef('')
   const audioCtxRef = useRef<AudioContext | null>(null)
   const starRef = useRef<HTMLDivElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const solarRef = useRef<import('../../three/solarSystem').SolarSystemHandle | null>(null)
 
   // Use prop state to drive flicker when parent signals error
   const effectiveState = localState !== 'idle' ? localState : state
@@ -39,6 +44,32 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
   const isLooking = effectiveState === 'looking'
   const isError = effectiveState === 'error'
 
+  // Hide hint after 4s
+  useEffect(() => {
+    const t = setTimeout(() => setShowHint(false), 4000)
+    return () => clearTimeout(t)
+  }, [])
+
+  // Solar system
+  useEffect(() => {
+    if (!canvasRef.current) return
+    let disposed = false
+    import('../../three/solarSystem').then(({ createSolarSystem }) => {
+      if (disposed || !canvasRef.current) return
+      const handle = createSolarSystem(canvasRef.current)
+      handle.onPlanetLabel = (name, opacity) => {
+        setPlanetLabel(name)
+        setPlanetLabelOpacity(opacity)
+      }
+      solarRef.current = handle
+    }).catch(console.warn)
+    return () => {
+      disposed = true
+      solarRef.current?.dispose()
+      solarRef.current = null
+    }
+  }, [])
+
   function handleBirthdayChange(dd: string, mm: string, yyyy: string) {
     ddRef.current = dd
     mmRef.current = mm
@@ -52,7 +83,6 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
     if (!audioCtxRef.current) {
       audioCtxRef.current = new AudioContext()
     }
-    // Always resume — a new context can start suspended on Safari
     void audioCtxRef.current.resume()
 
     // 2. Parse birthday fields
@@ -78,6 +108,8 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
           x: (rect.left + rect.width / 2) / window.innerWidth * 2 - 1,
           y: -((rect.top + rect.height / 2) / window.innerHeight * 2 - 1),
         } : { x: 0, y: 0 }
+        solarRef.current?.dispose()
+        solarRef.current = null
         onGuestFound(guest, audioCtxRef.current!, starNDC)
       } else {
         setLocalState('error')
@@ -88,11 +120,68 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
     })
   }
 
+  function handleFocus() { solarRef.current?.setFormFocused(true) }
+  function handleBlur()  { solarRef.current?.setFormFocused(false) }
+
   return (
     <div className={styles.root}>
+      {/* Solar system canvas — full screen behind everything */}
+      <canvas ref={canvasRef} className={styles.solarCanvas} aria-hidden="true" />
+
+      {/* Planet name label */}
+      {planetLabel && (
+        <div
+          className={styles.planetLabel}
+          style={{ opacity: planetLabelOpacity }}
+          aria-hidden="true"
+        >
+          {planetLabel}
+        </div>
+      )}
+
+      {/* Back to Earth button */}
+      <button
+        className={styles.backToEarth}
+        onClick={() => solarRef.current?.flyToEarth()}
+        aria-label="Back to Earth view"
+      >
+        ⊕ Back to Earth
+      </button>
+
+      {/* Explore / Enter toggle */}
+      <button
+        className={styles.exploreBtn}
+        onClick={() => setExploreMode(prev => !prev)}
+      >
+        {exploreMode ? 'Enter my sky' : 'Explore'}
+      </button>
+
+      {/* First-time hint */}
+      {showHint && (
+        <div className={styles.firstHint} aria-hidden="true">
+          Drag to look around. Tap a planet.
+        </div>
+      )}
+
+      {/* Credit link */}
+      <a
+        href="https://www.solarsystemscope.com/textures/"
+        target="_blank"
+        rel="noopener noreferrer"
+        className={styles.creditLink}
+      >
+        Planet textures: Solar System Scope (CC BY 4.0)
+      </a>
+
+      {/* Skip link for accessibility */}
       <a href="#main-form" className={styles.skipLink}>Skip to form</a>
-      <Snow />
-      <div className={styles.formWrapper}>
+
+      {/* Form glass panel */}
+      <div
+        className={`${styles.formPanel}${exploreMode ? ` ${styles.formPanelHidden}` : ''}`}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+      >
         <StarGlow
           ref={starRef}
           flicker={flickering}

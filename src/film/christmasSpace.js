@@ -129,7 +129,7 @@ export function createChristmasSpace({ textures = '/textures/', phone = false } 
   const E = 4, state = { home: V(0, 0, 30), phoneLayout: false, scale: 1 }, tmp = V(), right = V(), up = V(), fwd = V();
   // sx, sy: position on the login screen (0..1). r: radius as a part of the shorter side. z: how far behind the Earth.
   const WIDE = { Earth: [0.69, 0.51, 0.3], Jupiter: [0.45, 0.17, 0.085, 2.2], Saturn: [0.905, 0.235, 0.062, 1.9], Mars: [0.47, 0.8, 0.07, 1.6], Sun: [1.0, 0.87, 0.2, 1.9], Venus: [0.61, 0.075, 0.025, 2.0], Neptune: [0.375, 0.5, 0.03, 3.2], Uranus: [0.8, 0.88, 0.03, 2.4], Mercury: [0.875, 0.71, 0.017, 1.8] };
-  const TALL = { Earth: [0.5, 0.235, 0.25], Jupiter: [0.14, 0.06, 0.085, 1.9], Saturn: [0.86, 0.36, 0.055, 1.7], Mars: [0.17, 0.42, 0.055, 1.5], Sun: [-0.04, 0.27, 0.13, 1.7], Venus: [0.36, 0.04, 0.022, 2.4], Neptune: [0.93, 0.17, 0.028, 2.0], Uranus: [0.62, 0.43, 0.026, 2.9], Mercury: [0.5, 0.03, 0.016, 1.8] };
+  const TALL = { Earth: [0.5, 0.235, 0.25], Jupiter: [0.42, 0.055, 0.07, 1.6], Saturn: [0.86, 0.36, 0.055, 1.7], Mars: [0.17, 0.42, 0.055, 1.5], Sun: [-0.04, 0.27, 0.13, 1.7], Venus: [0.31, 0.1, 0.02, 1.8], Neptune: [0.93, 0.17, 0.028, 2.0], Uranus: [0.62, 0.43, 0.026, 2.9], Mercury: [0.57, 0.095, 0.016, 1.5] };
   function layout(w, h, dpr) {
     PX.value = h * dpr / (2 * FOV_T); const L = w / h > 0.95 ? WIDE : TALL, f = h / (2 * FOV_T), m = Math.min(w, h), [ex, ey, er] = L.Earth, dist = E * f / (er * m);
     state.home.set(0, dist * 0.1, dist).setLength(dist); state.shift = [ex - 0.5, ey - 0.5]; state.dist = dist; state.wide = L === WIDE;

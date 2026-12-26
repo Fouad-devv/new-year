@@ -6,6 +6,7 @@ import { isValidDate, daysAlive, isDecember24To26, isTodayBirthday, daysUntilBir
 import { AmbientPlayer, SongPlayer } from './audio/SongPlayer'
 import { ANIMATION_SONG, LOGIN_SONG, COPY } from './config'
 import type { DecryptedGuest } from './types'
+import { CreatorOrnament } from './creator/CreatorOrnament'
 import './film/loginPanel.css'
 
 function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
@@ -250,7 +251,7 @@ export default function App() {
     <div ref={containerRef} style={{ position: 'fixed', inset: 0 }}>
       <form
         ref={panelRef}
-        className={showMode ? 'panel away' : 'panel'}
+        className={showMode || exploreActive ? 'panel away' : 'panel'}
         onSubmit={handleSubmit}
         autoComplete="off"
       >
@@ -310,6 +311,13 @@ export default function App() {
         <button type="submit">{COPY.loginButton}</button>
         <p className="note" ref={noteRef} role="status" />
       </form>
+
+      <CreatorOrnament
+        photo="/creator.webp"
+        name="Fouad"
+        message="I made this sky for you. Happy New Year!"
+        hidden={exploreActive || showMode}
+      />
 
       {/* Explore / Enter my sky — visible during login/explore */}
       <button

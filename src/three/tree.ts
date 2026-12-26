@@ -1,16 +1,11 @@
 import * as THREE from 'three'
 
 // ---------------------------------------------------------------------------
-// Scene 5 — The Christmas Tree (40–55s, sceneElapsed 0–15s)
+// Scene 5 — Christmas Tree (letter-instancing style)
 //
-// sceneElapsed  0–3s  : petal wind spiral (driven by ShowPage via flowerHandle)
-// sceneElapsed  3–10s : tree layers grow (5 cones + needles + trunk)
-// sceneElapsed  4–6s  : garland fades in
-// sceneElapsed  5–10s : light rows turn on (bottom to top)
-// sceneElapsed  9–12s : ornaments spring in
-// sceneElapsed 10–12s : wrapped gifts spring in
-// sceneElapsed 12–15s : gold star falls, lands, flashes
-// continuous         : falling snow
+// A conical tree built from thousands of tiny glowing monospace letters
+// spelling "MERRY CHRISTMAS", with garland, colored lights, ornaments,
+// and a gold star on top.
 // ---------------------------------------------------------------------------
 
 export interface TreeHandle {
@@ -18,6 +13,85 @@ export interface TreeHandle {
   setScale(s: number): void
   dispose(): void
 }
+
+// ---------------------------------------------------------------------------
+// Atlas (same technique as bouquet)
+// ---------------------------------------------------------------------------
+
+const ATLAS_COLS  = 6
+const ATLAS_ROWS  = 5
+const GLYPH_PX    = 32
+const ATLAS_W     = ATLAS_COLS * GLYPH_PX   // 192
+const ATLAS_H     = ATLAS_ROWS * GLYPH_PX   // 160
+const ATLAS_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ01234'
+
+function buildTreeAtlas(): THREE.CanvasTexture {
+  const c   = document.createElement('canvas')
+  c.width   = ATLAS_W
+  c.height  = ATLAS_H
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = '#000'
+  ctx.fillRect(0, 0, ATLAS_W, ATLAS_H)
+  ctx.fillStyle    = '#fff'
+  ctx.font         = `bold ${Math.round(GLYPH_PX * 0.78)}px 'Courier New', monospace`
+  ctx.textAlign    = 'center'
+  ctx.textBaseline = 'middle'
+  for (let i = 0; i < ATLAS_COLS * ATLAS_ROWS; i++) {
+    const ch = ATLAS_CHARS[i]
+    if (!ch) break
+    ctx.fillText(
+      ch,
+      (i % ATLAS_COLS) * GLYPH_PX + GLYPH_PX / 2,
+      Math.floor(i / ATLAS_COLS) * GLYPH_PX + GLYPH_PX / 2,
+    )
+  }
+  return new THREE.CanvasTexture(c)
+}
+
+function treeCharToGlyph(ch: string): [number, number] {
+  let idx = ATLAS_CHARS.indexOf(ch.toUpperCase())
+  if (idx < 0) idx = 0
+  const col = idx % ATLAS_COLS
+  const row = Math.floor(idx / ATLAS_COLS)
+  return [col / ATLAS_COLS, (ATLAS_ROWS - 1 - row) / ATLAS_ROWS]
+}
+
+// ---------------------------------------------------------------------------
+// Shaders
+// ---------------------------------------------------------------------------
+
+const VERT = /* glsl */`
+#include <instanced_pars_vertex>
+attribute vec2 aUVOffset;
+attribute vec3 aLetterColor;
+varying vec2  vUv;
+varying vec3  vCol;
+
+void main() {
+  vCol = aLetterColor;
+  vUv  = uv / vec2(${ATLAS_COLS}.0, ${ATLAS_ROWS}.0) + aUVOffset;
+
+  vec3 p = position;
+#ifdef USE_INSTANCING
+  p = (instanceMatrix * vec4(p, 1.0)).xyz;
+#endif
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+}
+`
+
+const FRAG = /* glsl */`
+uniform sampler2D uAtlas;
+uniform float     uBrightness;
+uniform float     uAlpha;
+varying vec2  vUv;
+varying vec3  vCol;
+
+void main() {
+  float a = texture2D(uAtlas, vUv).r;
+  if (a < 0.07) discard;
+  gl_FragColor = vec4(vCol * uBrightness, a * 0.92 * uAlpha);
+}
+`
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -32,542 +106,447 @@ function springBounce(t: number): number {
   return 1.1 - 0.1 * recover
 }
 
+function clamp01(x: number): number {
+  return Math.max(0, Math.min(1, x))
+}
+
+function makeGlowSprite(hex: string, radius: number): THREE.Sprite {
+  const sz  = 128
+  const c   = document.createElement('canvas')
+  c.width   = sz
+  c.height  = sz
+  const ctx = c.getContext('2d')!
+  const col = new THREE.Color(hex)
+  const r   = Math.round(col.r * 255)
+  const g   = Math.round(col.g * 255)
+  const b   = Math.round(col.b * 255)
+  const grd = ctx.createRadialGradient(sz / 2, sz / 2, 0, sz / 2, sz / 2, sz / 2)
+  grd.addColorStop(0,   `rgba(${r},${g},${b},0.9)`)
+  grd.addColorStop(0.4, `rgba(${r},${g},${b},0.3)`)
+  grd.addColorStop(1,   `rgba(${r},${g},${b},0)`)
+  ctx.fillStyle = grd
+  ctx.fillRect(0, 0, sz, sz)
+  const tex = new THREE.CanvasTexture(c)
+  const mat = new THREE.SpriteMaterial({
+    map:         tex,
+    transparent: true,
+    depthWrite:  false,
+    blending:    THREE.AdditiveBlending,
+  })
+  const sp = new THREE.Sprite(mat)
+  sp.scale.set(radius, radius, 1)
+  return sp
+}
+
+function makeStarSprite(): THREE.Sprite {
+  const c   = document.createElement('canvas')
+  c.width   = 128
+  c.height  = 128
+  const ctx = c.getContext('2d')!
+  ctx.clearRect(0, 0, 128, 128)
+  ctx.fillStyle   = '#FFD700'
+  ctx.shadowColor = '#FFF5A0'
+  ctx.shadowBlur  = 24
+  ctx.beginPath()
+  for (let i = 0; i < 5; i++) {
+    const outerA = (i * 4 * Math.PI / 5) - Math.PI / 2
+    const innerA = outerA + Math.PI / 5
+    if (i === 0) ctx.moveTo(64 + 50 * Math.cos(outerA), 64 + 50 * Math.sin(outerA))
+    else         ctx.lineTo(64 + 50 * Math.cos(outerA), 64 + 50 * Math.sin(outerA))
+    ctx.lineTo(64 + 22 * Math.cos(innerA), 64 + 22 * Math.sin(innerA))
+  }
+  ctx.closePath()
+  ctx.fill()
+  const tex = new THREE.CanvasTexture(c)
+  const mat = new THREE.SpriteMaterial({
+    map:         tex,
+    transparent: true,
+    depthWrite:  false,
+    blending:    THREE.AdditiveBlending,
+  })
+  const sp = new THREE.Sprite(mat)
+  sp.scale.set(1.2, 1.2, 1)
+  return sp
+}
+
 // ---------------------------------------------------------------------------
-// Factory
+// Tree geometry constants
+// ---------------------------------------------------------------------------
+
+const TREE_H  = 5.5   // height from base to apex
+const TREE_R  = 2.0   // base radius
+const TREE_Y0 = -0.5  // y at tree base
+
+// Cone outward-normal components (radial, vertical)
+const CONE_L  = Math.sqrt(TREE_R * TREE_R + TREE_H * TREE_H)
+const CONE_NR = TREE_H / CONE_L   // radial component of outward normal
+const CONE_NY = TREE_R / CONE_L   // vertical component of outward normal
+
+// Letter text
+const TREE_TEXT = 'MERRYCHRISTMAS'
+
+// Tier definitions: angCount = letters around ring, rowCount = rows per tier
+const IS_PHONE = typeof window !== 'undefined' && window.innerWidth < 600
+
+type TierDef = { angCount: number; rowCount: number }
+
+const TIER_DEFS: TierDef[] = IS_PHONE ? [
+  { angCount:  8, rowCount: 2 },
+  { angCount:  7, rowCount: 2 },
+  { angCount:  6, rowCount: 1 },
+  { angCount:  5, rowCount: 1 },
+  { angCount:  4, rowCount: 1 },
+  { angCount:  3, rowCount: 1 },
+  { angCount:  2, rowCount: 1 },
+] : [
+  { angCount: 16, rowCount: 5 },
+  { angCount: 14, rowCount: 4 },
+  { angCount: 12, rowCount: 4 },
+  { angCount: 10, rowCount: 3 },
+  { angCount:  8, rowCount: 3 },
+  { angCount:  6, rowCount: 2 },
+  { angCount:  4, rowCount: 2 },
+]
+
+function totalTreeLetterCount(): number {
+  return TIER_DEFS.reduce((s, t) => s + t.angCount * t.rowCount, 0)
+}
+
+// ---------------------------------------------------------------------------
+// createTree
 // ---------------------------------------------------------------------------
 
 export function createTree(
-  scene: THREE.Scene,
-  camera: THREE.PerspectiveCamera,
-  displayName: string,
-  _birthday: string,
+  scene:         THREE.Scene,
+  camera:        THREE.PerspectiveCamera,
+  displayName:   string,
+  _birthday:     string,
   onLightSwitch: () => void,
   onTopStarLand: () => void,
 ): TreeHandle {
+  void displayName  // incorporated via TREE_TEXT; kept for interface
 
-  // ── Root group — lets us scale the whole tree for small screens ──────────
   const treeRoot = new THREE.Group()
   scene.add(treeRoot)
 
-  // ── Shared dummy for matrix composition ──────────────────────────────────
-  const dummy = new THREE.Object3D()
+  // ── Atlas + letter instances ───────────────────────────────────────────────
+  const atlas  = buildTreeAtlas()
+  const count  = totalTreeLetterCount()
+  const ZFwd   = new THREE.Vector3(0, 0, 1)
+  const dummy  = new THREE.Object3D()
 
-  // ── Lighting ─────────────────────────────────────────────────────────────
-  const ambientLight = new THREE.AmbientLight(0xFFF5E0, 0.6)
-  treeRoot.add(ambientLight)
+  const uvOffsets  = new Float32Array(count * 2)
+  const colors     = new Float32Array(count * 3)
+  const matrices   = new Float32Array(count * 16)
 
-  const keyLight = new THREE.DirectionalLight(0xFFF5E0, 1.2)
-  keyLight.position.set(3, 5, 3)
-  treeRoot.add(keyLight)
+  const C_DEEP   = new THREE.Color('#2D7A4A')
+  const C_BRIGHT = new THREE.Color('#5EC97E')
+  const tmpCol   = new THREE.Color()
+  let   letterCursor = 0
+  let   idx          = 0
 
-  // ── Trunk ─────────────────────────────────────────────────────────────────
-  const trunkGeo = new THREE.CylinderGeometry(0.1, 0.12, 0.8, 8)
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3D1C02 })
+  for (let ti = 0; ti < 7; ti++) {
+    const def    = TIER_DEFS[ti]!
+    const tFrac  = ti / 6                              // 0=bottom, 1=top
+    const yBase  = TREE_Y0 + tFrac * TREE_H
+    const tierH  = TREE_H / 7
+
+    for (let ri = 0; ri < def.rowCount; ri++) {
+      const rowFrac = (ri + 0.5) / def.rowCount
+      const y       = yBase + rowFrac * tierH
+      const yNorm   = clamp01((y - TREE_Y0) / TREE_H)   // 0=base, 1=apex
+      const r       = TREE_R * (1 - yNorm)
+
+      for (let ai = 0; ai < def.angCount; ai++) {
+        const theta = (ai / def.angCount) * Math.PI * 2
+        const px = r * Math.cos(theta)
+        const pz = r * Math.sin(theta)
+
+        // Outward cone normal
+        const nx = CONE_NR * Math.cos(theta)
+        const ny = CONE_NY
+        const nz = CONE_NR * Math.sin(theta)
+        const normal = new THREE.Vector3(nx, ny, nz).normalize()
+
+        dummy.position.set(px, y, pz)
+        dummy.quaternion.setFromUnitVectors(ZFwd, normal)
+        dummy.scale.setScalar(1)
+        dummy.updateMatrix()
+        dummy.matrix.toArray(matrices, idx * 16)
+
+        const ch       = TREE_TEXT[letterCursor % TREE_TEXT.length]!
+        const [uo, vo] = treeCharToGlyph(ch)
+        uvOffsets[idx * 2]     = uo
+        uvOffsets[idx * 2 + 1] = vo
+        letterCursor++
+
+        const heightVar = yNorm + (Math.sin(theta * 7 + ti) * 0.1)
+        tmpCol.lerpColors(C_DEEP, C_BRIGHT, clamp01(heightVar))
+        colors[idx * 3]     = tmpCol.r
+        colors[idx * 3 + 1] = tmpCol.g
+        colors[idx * 3 + 2] = tmpCol.b
+
+        idx++
+      }
+    }
+  }
+
+  const baseGeo = new THREE.PlaneGeometry(0.09, 0.11)
+  baseGeo.setAttribute('aUVOffset',    new THREE.InstancedBufferAttribute(uvOffsets, 2))
+  baseGeo.setAttribute('aLetterColor', new THREE.InstancedBufferAttribute(colors, 3))
+
+  const brightnessUni = { value: 1.0 }
+  const alphaUni      = { value: 0.0 }
+  const material = new THREE.ShaderMaterial({
+    uniforms:       { uAtlas: { value: atlas }, uBrightness: brightnessUni, uAlpha: alphaUni },
+    vertexShader:   VERT,
+    fragmentShader: FRAG,
+    transparent:    true,
+    depthWrite:     true,
+    alphaTest:      0.04,
+    side:           THREE.DoubleSide,
+  })
+
+  const letterMesh = new THREE.InstancedMesh(baseGeo, material, count)
+  letterMesh.frustumCulled = false
+  letterMesh.renderOrder   = 2
+
+  const im = new THREE.Matrix4()
+  for (let i = 0; i < count; i++) {
+    im.fromArray(matrices, i * 16)
+    letterMesh.setMatrixAt(i, im)
+  }
+  letterMesh.instanceMatrix.needsUpdate = true
+  treeRoot.add(letterMesh)
+
+  // ── Trunk ──────────────────────────────────────────────────────────────────
+  const trunkGeo  = new THREE.CylinderGeometry(0.1, 0.14, 0.9, 8)
+  const trunkMat  = new THREE.MeshBasicMaterial({ color: 0x3D1C02 })
   const trunkMesh = new THREE.Mesh(trunkGeo, trunkMat)
-  trunkMesh.position.set(0, -2.4, 0)
+  trunkMesh.position.set(0, TREE_Y0 - 0.45, 0)
   treeRoot.add(trunkMesh)
 
-  // ── Cone layers ───────────────────────────────────────────────────────────
-  const layerRadii   = [0.8, 0.65, 0.5, 0.35, 0.2]
-  const layerHeights = [1.2, 1.0, 0.8, 0.6, 0.4]
-  // Center Y of each layer (stacked bottom-to-top from y = -2.0):
-  //   Layer 0: starts y=-2.0, h=1.2 → center y=-1.4
-  //   Layer 1: starts y=-0.8, h=1.0 → center y=-0.3
-  //   Layer 2: starts y= 0.2, h=0.8 → center y= 0.6
-  //   Layer 3: starts y= 1.0, h=0.6 → center y= 1.3
-  //   Layer 4: starts y= 1.6, h=0.4 → center y= 1.8
-  const layerCenterY = [-1.4, -0.3, 0.6, 1.3, 1.8]
-
-  const coneMeshes: THREE.Mesh[]               = []
-  const coneGeos:   THREE.ConeGeometry[]       = []
-  const coneMats:   THREE.MeshStandardMaterial[] = []
-
-  const needleGeo = new THREE.BoxGeometry(0.02, 0.15, 0.02)
-  const needleMat = new THREE.MeshStandardMaterial({
-    roughness: 0.9,
-  })
-  const needleInstances: THREE.InstancedMesh[] = []
-
-  const needleColor1 = new THREE.Color(0x0F7B5A)
-  const needleColor2 = new THREE.Color(0x1A9E6A)
-  const NEEDLES_PER_LAYER = 300
-
-  for (let li = 0; li < 5; li++) {
-    const r = layerRadii[li]!
-    const h = layerHeights[li]!
-    const cy = layerCenterY[li]!
-
-    const geo = new THREE.ConeGeometry(r, h, 10)
-    const mat = new THREE.MeshStandardMaterial({ color: 0x0F5A3A, roughness: 0.9 })
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.set(0, cy, 0)
-    mesh.scale.set(0, 0, 0)
-
-    // ── Needle instances (child of cone so they scale with it) ──
-    const nm = new THREE.InstancedMesh(needleGeo, needleMat, NEEDLES_PER_LAYER)
-    nm.instanceColor = new THREE.InstancedBufferAttribute(
-      new Float32Array(NEEDLES_PER_LAYER * 3), 3,
-    )
-
-    for (let n = 0; n < NEEDLES_PER_LAYER; n++) {
-      const yLocal  = (Math.random() - 0.5) * h
-      const rAtY    = r * (h / 2 - yLocal) / h
-      const nAngle  = Math.random() * Math.PI * 2
-      dummy.position.set(rAtY * Math.cos(nAngle), yLocal, rAtY * Math.sin(nAngle))
-      dummy.rotation.set(
-        (Math.random() - 0.5) * 0.6,
-        nAngle,
-        Math.random() * 0.3,
-      )
-      dummy.scale.set(1, 1, 1)
-      dummy.updateMatrix()
-      nm.setMatrixAt(n, dummy.matrix)
-      nm.setColorAt(n, n % 2 === 0 ? needleColor1 : needleColor2)
-    }
-    nm.instanceMatrix.needsUpdate  = true
-    nm.instanceColor!.needsUpdate  = true
-
-    mesh.add(nm)
-    treeRoot.add(mesh)
-
-    coneGeos.push(geo)
-    coneMats.push(mat)
-    coneMeshes.push(mesh)
-    needleInstances.push(nm)
+  // ── Garland ────────────────────────────────────────────────────────────────
+  const garlandPts: THREE.Vector3[] = []
+  for (let i = 0; i < 120; i++) {
+    const t      = i / 119
+    const angle  = t * Math.PI * 2 * 4
+    const y      = TREE_Y0 + t * TREE_H * 0.95
+    const yNorm  = (y - TREE_Y0) / TREE_H
+    const radius = TREE_R * (1 - yNorm) * 0.85
+    garlandPts.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius))
   }
-
-  // ── Garland ──────────────────────────────────────────────────────────────
-  const helixPoints: THREE.Vector3[] = []
-  const HELIX_STEPS = 60
-  for (let i = 0; i <= HELIX_STEPS; i++) {
-    const t      = i / HELIX_STEPS
-    const angle  = t * 3 * Math.PI * 2
-    const y      = -2 + t * 3  // y: -2 → 1
-    helixPoints.push(new THREE.Vector3(0.9 * Math.cos(angle), y, 0.9 * Math.sin(angle)))
-  }
-  const garlandCurve = new THREE.CatmullRomCurve3(helixPoints)
-  const garlandGeo   = new THREE.TubeGeometry(garlandCurve, 60, 0.03, 8, false)
-  const garlandMat   = new THREE.MeshStandardMaterial({
-    color: 0xFFD36E,
-    emissive: new THREE.Color(0xFFD36E),
-    emissiveIntensity: 0.3,
-    transparent: true,
-    opacity: 0,
-  })
-  const garlandMesh = new THREE.Mesh(garlandGeo, garlandMat)
+  const garlandCurve = new THREE.CatmullRomCurve3(garlandPts)
+  const garlandGeo   = new THREE.TubeGeometry(garlandCurve, 200, 0.03, 6, false)
+  const garlandMat   = new THREE.MeshBasicMaterial({ color: 0xFFD700, transparent: true, opacity: 0 })
+  const garlandMesh  = new THREE.Mesh(garlandGeo, garlandMat)
   treeRoot.add(garlandMesh)
 
-  // ── Light spheres (InstancedMesh) ─────────────────────────────────────────
-  const LIGHT_ROWS = 8
-  const lightSphereGeo = new THREE.SphereGeometry(0.05, 6, 6)
-  const lightSphereMat = new THREE.MeshBasicMaterial({
-    color: 0xFFFFFF,
-    vertexColors: true,
-  })
-  const lightSphereInstances = new THREE.InstancedMesh(lightSphereGeo, lightSphereMat, 60)
-  lightSphereInstances.instanceColor = new THREE.InstancedBufferAttribute(
-    new Float32Array(60 * 3), 3,
-  )
-  lightSphereInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-
-  interface LightRow {
-    readonly y: number
-    readonly colorHex: number
-    readonly sphereIndices: number[]
-    readonly spherePositions: Array<{ x: number; y: number; z: number }>
-    activated: boolean
-  }
-
-  const rowColorHexes = [0xFFF5E0, 0xC81D3A, 0x0F7B5A, 0x37C8F5, 0xFFD36E]
-  const lightRows: LightRow[] = []
-  let   sphereIdx = 0
-
-  // Initialize all sphere matrices to scale=0 (hidden)
-  const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0)
-  for (let si = 0; si < 60; si++) {
-    lightSphereInstances.setMatrixAt(si, hiddenMatrix)
-    lightSphereInstances.setColorAt(si, new THREE.Color(0xFFFFFF))
-  }
-
-  for (let ri = 0; ri < LIGHT_ROWS; ri++) {
-    const rowY      = -1.8 + ri * (3.2 / 7)
-    const colorHex  = rowColorHexes[ri % 5]!
-    const count     = ri < 4 ? 8 : 7
-    const treeR     = Math.max(0.12, (0.4 - 0.2 * rowY) * 0.85)
-    const indices:   number[]                              = []
-    const positions: Array<{ x: number; y: number; z: number }> = []
-
-    for (let si = 0; si < count; si++) {
-      const ang = (si / count) * Math.PI * 2
-      const px  = treeR * Math.cos(ang)
-      const pz  = treeR * Math.sin(ang)
-      positions.push({ x: px, y: rowY, z: pz })
-      indices.push(sphereIdx)
-      lightSphereInstances.setColorAt(sphereIdx, new THREE.Color(colorHex))
-      sphereIdx++
-    }
-    lightRows.push({ y: rowY, colorHex, sphereIndices: indices, spherePositions: positions, activated: false })
-  }
-
-  lightSphereInstances.instanceMatrix.needsUpdate = true
-  lightSphereInstances.instanceColor!.needsUpdate  = true
-  treeRoot.add(lightSphereInstances)
-
-  // ── 4 recycled PointLights ────────────────────────────────────────────────
-  const pointLights: THREE.PointLight[] = []
-  for (let i = 0; i < 4; i++) {
-    const pl = new THREE.PointLight(0xFFFFFF, 0, 2)
-    treeRoot.add(pl)
-    pointLights.push(pl)
-  }
-  let nextLightSlot = 0
-
-  // ── Ornaments ─────────────────────────────────────────────────────────────
-  const ornamentColors = [0xC81D3A, 0xFFD36E, 0x37C8F5, 0x0F7B5A]
-  const ornamentPositions = [
-    [-0.4, -1.3,  0.3],
-    [ 0.3, -0.9, -0.3],
-    [-0.2, -0.4,  0.4],
-    [ 0.3,  0.0, -0.2],
-    [ 0.0,  0.3,  0.3],  // index 4 — displayName texture
-    [-0.3,  0.1, -0.4],
-    [ 0.2, -0.6,  0.4],
-    [-0.1, -1.0, -0.4],
+  // ── Tree lights (Points with per-vertex color) ─────────────────────────────
+  const LIGHT_COUNT = IS_PHONE ? 100 : 300
+  const lPositions  = new Float32Array(LIGHT_COUNT * 3)
+  const lColors     = new Float32Array(LIGHT_COUNT * 3)
+  const palette: [number, number, number][] = [
+    [1, 0.95, 0.7],
+    [1, 0.8,  0.1],
+    [1, 0.2,  0.1],
+    [0.1, 0.4, 1],
+    [0.1, 0.9, 0.2],
+    [1, 0.4,  0.8],
   ]
+  for (let i = 0; i < LIGHT_COUNT; i++) {
+    const y     = TREE_Y0 + Math.random() * TREE_H * 0.95
+    const yNorm = (y - TREE_Y0) / TREE_H
+    const r     = TREE_R * (1 - yNorm) * (0.3 + Math.random() * 0.65)
+    const theta = Math.random() * Math.PI * 2
+    lPositions[i * 3]     = r * Math.cos(theta)
+    lPositions[i * 3 + 1] = y
+    lPositions[i * 3 + 2] = r * Math.sin(theta)
+    const p = palette[i % palette.length]!
+    lColors[i * 3]     = p[0]
+    lColors[i * 3 + 1] = p[1]
+    lColors[i * 3 + 2] = p[2]
+  }
+  const lightGeo = new THREE.BufferGeometry()
+  lightGeo.setAttribute('position', new THREE.BufferAttribute(lPositions, 3))
+  lightGeo.setAttribute('color',    new THREE.BufferAttribute(lColors, 3))
+  const lightMat    = new THREE.PointsMaterial({
+    size: 0.08, vertexColors: true, sizeAttenuation: true,
+    transparent: true, opacity: 0, depthWrite: false,
+  })
+  const lightPoints = new THREE.Points(lightGeo, lightMat)
+  treeRoot.add(lightPoints)
 
-  const ornamentGeo  = new THREE.SphereGeometry(0.1, 10, 10)
-  const ornamentMeshes: THREE.Mesh[]               = []
-  const ornamentMats:   THREE.MeshStandardMaterial[] = []
-  let   nameTexture:   THREE.CanvasTexture | null   = null
+  // ── Ornaments ──────────────────────────────────────────────────────────────
+  const ORN_COUNT   = IS_PHONE ? 10 : 20
+  const ornGeo      = new THREE.SphereGeometry(0.08, 8, 6)
+  const ornPalette  = [0xCC2222, 0xFFD700, 0x1144CC, 0xCCCCCC, 0xCC8800]
+  const ornMeshes:  THREE.Mesh[]             = []
+  const ornMats:    THREE.MeshBasicMaterial[] = []
+  const ornGlows:   THREE.Sprite[]           = []
 
-  for (let oi = 0; oi < 8; oi++) {
-    const colorHex = ornamentColors[oi % 4]!
-    const pos      = ornamentPositions[oi]!
+  for (let oi = 0; oi < ORN_COUNT; oi++) {
+    const colorHex = ornPalette[oi % ornPalette.length]!
+    const oFrac    = (oi + 0.5) / ORN_COUNT
+    const y        = TREE_Y0 + oFrac * TREE_H * 0.85
+    const yNorm    = (y - TREE_Y0) / TREE_H
+    const r        = TREE_R * (1 - yNorm) * (0.4 + (oi % 3) * 0.15)
+    const theta    = (oi / ORN_COUNT) * Math.PI * 2 + (oi % 2 === 0 ? 0.4 : -0.4)
 
-    let mat: THREE.MeshStandardMaterial
-
-    if (oi === 4) {
-      // Build CanvasTexture with displayName
-      try {
-        const oc    = new OffscreenCanvas(128, 128)
-        const ctx2d = oc.getContext('2d')
-        if (ctx2d) {
-          ctx2d.fillStyle = '#C81D3A'
-          ctx2d.fillRect(0, 0, 128, 128)
-          ctx2d.fillStyle = '#FFFFFF'
-          ctx2d.font      = '24px Fraunces, serif'
-          ctx2d.textAlign     = 'center'
-          ctx2d.textBaseline  = 'middle'
-          ctx2d.fillText(displayName, 64, 64)
-        }
-        nameTexture = new THREE.CanvasTexture(oc as unknown as HTMLCanvasElement)
-        mat = new THREE.MeshStandardMaterial({
-          map: nameTexture,
-          roughness: 0.3,
-          metalness: 0.4,
-        })
-      } catch {
-        mat = new THREE.MeshStandardMaterial({
-          color: colorHex,
-          roughness: 0.3,
-          metalness: 0.4,
-        })
-      }
-    } else {
-      mat = new THREE.MeshStandardMaterial({
-        color: colorHex,
-        roughness: 0.3,
-        metalness: 0.4,
-        emissive: new THREE.Color(colorHex),
-        emissiveIntensity: 0.1,
-      })
-    }
-
-    const mesh = new THREE.Mesh(ornamentGeo, mat)
-    mesh.position.set(pos[0]!, pos[1]!, pos[2]!)
-    mesh.scale.set(0, 0, 0)
+    const mat  = new THREE.MeshBasicMaterial({ color: colorHex })
+    const mesh = new THREE.Mesh(ornGeo, mat)
+    mesh.position.set(r * Math.cos(theta), y, r * Math.sin(theta))
+    mesh.scale.setScalar(0)
     mesh.visible = false
     treeRoot.add(mesh)
-    ornamentMeshes.push(mesh)
-    ornamentMats.push(mat)
+    ornMeshes.push(mesh)
+    ornMats.push(mat)
+
+    const col  = new THREE.Color(colorHex)
+    const glow = makeGlowSprite('#' + col.getHexString(), 0.5)
+    glow.position.copy(mesh.position)
+    glow.visible = false
+    treeRoot.add(glow)
+    ornGlows.push(glow)
   }
 
-  // ── Wrapped gifts ─────────────────────────────────────────────────────────
-  const giftPositions = [
-    { x: -0.5, y: -2.1, z: 0 },
-    { x:  0.0, y: -2.1, z: 0 },
-    { x:  0.5, y: -2.1, z: 0 },
-  ]
-  const giftColorHexes = [0xC81D3A, 0x37C8F5, 0x0F7B5A]
-  const giftGeo  = new THREE.BoxGeometry(0.4, 0.3, 0.3)
-  const giftMeshes: THREE.Mesh[]               = []
-  const giftMats:   THREE.MeshStandardMaterial[] = []
+  // ── Spotlights ─────────────────────────────────────────────────────────────
+  const spotLight = new THREE.SpotLight(0x1A5C2A, 0, 20, Math.PI / 6)
+  spotLight.position.set(2, TREE_Y0 + TREE_H + 3, 4)
+  spotLight.target.position.set(0, TREE_Y0 + TREE_H / 2, 0)
+  treeRoot.add(spotLight)
+  treeRoot.add(spotLight.target)
 
-  for (let gi = 0; gi < 3; gi++) {
-    const gpos = giftPositions[gi]!
-    const mat  = new THREE.MeshStandardMaterial({
-      color: giftColorHexes[gi]!,
-      roughness: 0.7,
-    })
-    const mesh = new THREE.Mesh(giftGeo, mat)
-    mesh.position.set(gpos.x, gpos.y, gpos.z)
-    mesh.scale.set(0, 0, 0)
-    mesh.visible = false
-    treeRoot.add(mesh)
-    giftMeshes.push(mesh)
-    giftMats.push(mat)
-  }
+  const topLight = new THREE.PointLight(0xFFD700, 0, 8)
+  topLight.position.set(0, TREE_Y0 + TREE_H + 0.3, 0)
+  treeRoot.add(topLight)
 
-  // ── Gold star + flash ─────────────────────────────────────────────────────
-  const starGeo = new THREE.SphereGeometry(0.08, 8, 8)
-  const starMat = new THREE.MeshBasicMaterial({ color: 0xFFD36E })
-  const starMesh = new THREE.Mesh(starGeo, starMat)
-  starMesh.position.set(0, 3, 0)
-  starMesh.visible = false
-  treeRoot.add(starMesh)
+  // ── Star on top ────────────────────────────────────────────────────────────
+  const starSprite = makeStarSprite()
+  const starTopY   = TREE_Y0 + TREE_H + 0.6
+  starSprite.position.set(0, starTopY + 2.0, 0)   // start above, descends in tick
+  starSprite.visible = false
+  treeRoot.add(starSprite)
 
-  const flashGeo = new THREE.CircleGeometry(0.3, 16)
-  const flashMat = new THREE.MeshBasicMaterial({
-    color: 0xFFD36E,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-  })
-  const flashMesh = new THREE.Mesh(flashGeo, flashMat)
-  flashMesh.position.set(0, 1.5, 0)
-  flashMesh.visible = false
-  treeRoot.add(flashMesh)
+  const starGlow = makeGlowSprite('#FFD700', 2.0)
+  starGlow.position.copy(starSprite.position)
+  starGlow.visible = false
+  treeRoot.add(starGlow)
 
-  const topStarLight = new THREE.PointLight(0xFFD36E, 0, 5)
-  topStarLight.position.set(0, 1.5, 0)
-  treeRoot.add(topStarLight)
+  // ── State ──────────────────────────────────────────────────────────────────
+  let lightsRevealCount = 0
+  const LIGHT_EVENTS    = 7
+  let   starLanded      = false
 
-  // ── Falling snow ──────────────────────────────────────────────────────────
-  const SNOW_COUNT   = 200
-  const snowPositions = new Float32Array(SNOW_COUNT * 3)
-  for (let si = 0; si < SNOW_COUNT; si++) {
-    snowPositions[si * 3]     = (Math.random() - 0.5) * 6
-    snowPositions[si * 3 + 1] = (Math.random() - 0.5) * 6
-    snowPositions[si * 3 + 2] = -(1 + Math.random() * 2)
-  }
-  const snowPosAttr = new THREE.BufferAttribute(snowPositions, 3)
-  snowPosAttr.setUsage(THREE.DynamicDrawUsage)
-  const snowGeo = new THREE.BufferGeometry()
-  snowGeo.setAttribute('position', snowPosAttr)
-  const snowMat = new THREE.PointsMaterial({
-    color: 0xFFFFFF,
-    size: 0.04,
-    transparent: true,
-    opacity: 0.75,
-    depthWrite: false,
-  })
-  const snowPoints = new THREE.Points(snowGeo, snowMat)
-  treeRoot.add(snowPoints)
-
-  // ── State ─────────────────────────────────────────────────────────────────
-  let prevElapsed  = 0
-  let starLanded   = false
-
-  // ── tick ──────────────────────────────────────────────────────────────────
+  // ── tick ───────────────────────────────────────────────────────────────────
   function tick(sceneElapsed: number): void {
-    const dt = sceneElapsed - prevElapsed
-    prevElapsed = sceneElapsed
-
-    // ── Camera: gentle pull-back over first 5s ──────────────────────────────
+    // Camera pull-back
     if (sceneElapsed < 5) {
       camera.position.z += (6 - camera.position.z) * 0.015
       camera.lookAt(0, 0, 0)
     }
 
-    // ── Cone layers grow (3–10s) ────────────────────────────────────────────
-    for (let li = 0; li < 5; li++) {
-      const startAt = 3 + li * 1.2
-      if (sceneElapsed >= startAt) {
-        const t  = Math.min((sceneElapsed - startAt) / 1.0, 1)
-        const sc = springBounce(t)
-        coneMeshes[li]!.scale.setScalar(sc)
-      }
+    // 0–3s: tree letters fade in
+    if (sceneElapsed < 3) {
+      alphaUni.value      = clamp01(sceneElapsed / 3)
+      brightnessUni.value = 0.5 + 0.5 * alphaUni.value
+      spotLight.intensity = alphaUni.value * 2.0
+    } else {
+      alphaUni.value      = 1.0
+      brightnessUni.value = 0.9 + 0.1 * Math.sin(sceneElapsed * 1.3)
+      spotLight.intensity = 2.0
     }
 
-    // ── Garland fades in (4–6s) ─────────────────────────────────────────────
-    if (sceneElapsed >= 4 && sceneElapsed < 6) {
-      garlandMat.opacity = Math.min((sceneElapsed - 4) / 2, 1)
-    } else if (sceneElapsed >= 6) {
-      garlandMat.opacity = 1
-    }
+    // 3–6s: garland fades in
+    garlandMat.opacity = clamp01((sceneElapsed - 3) / 3)
 
-    // ── Light rows (5–10s) ───────────────────────────────────────────────────
-    let colorNeedsUpdate = false
-    for (let ri = 0; ri < LIGHT_ROWS; ri++) {
-      const row = lightRows[ri]!
-      const rowOnAt = 5 + ri * 0.4
-
-      if (!row.activated && sceneElapsed >= rowOnAt) {
-        row.activated = true
+    // 5–10s: lights appear, fire onLightSwitch per tier
+    if (sceneElapsed >= 5) {
+      const lightT       = clamp01((sceneElapsed - 5) / 5)
+      lightMat.opacity   = lightT
+      const tiersRevealed = Math.floor(lightT * LIGHT_EVENTS)
+      while (lightsRevealCount < tiersRevealed) {
         onLightSwitch()
-
-        // Show sphere instances for this row
-        for (let k = 0; k < row.sphereIndices.length; k++) {
-          const idx = row.sphereIndices[k]!
-          const p   = row.spherePositions[k]!
-          dummy.position.set(p.x, p.y, p.z)
-          dummy.scale.set(1, 1, 1)
-          dummy.updateMatrix()
-          lightSphereInstances.setMatrixAt(idx, dummy.matrix)
-        }
-        lightSphereInstances.instanceMatrix.needsUpdate = true
-
-        // Assign a recycled PointLight to this row
-        const pl = pointLights[nextLightSlot % 4]!
-        pl.color.setHex(row.colorHex)
-        pl.intensity = 0.8
-        pl.position.set(0, row.y, 0)
-        nextLightSlot++
-      }
-
-      if (row.activated) {
-        const brightness = 0.7 + 0.3 * Math.sin(sceneElapsed * (5 + ri * 0.3))
-        const col = new THREE.Color(row.colorHex)
-        col.multiplyScalar(brightness)
-        for (const idx of row.sphereIndices) {
-          lightSphereInstances.setColorAt(idx, col)
-        }
-        colorNeedsUpdate = true
+        lightsRevealCount++
       }
     }
-    if (colorNeedsUpdate) {
-      lightSphereInstances.instanceColor!.needsUpdate = true
-    }
 
-    // ── Ornaments spring in (9–12s) ──────────────────────────────────────────
-    for (let oi = 0; oi < 8; oi++) {
-      const startAt = 9 + oi * 0.4
+    // 9–12s: ornaments spring in
+    for (let oi = 0; oi < ORN_COUNT; oi++) {
+      const startAt = 9 + oi * (3.0 / ORN_COUNT)
       if (sceneElapsed >= startAt) {
-        const t  = Math.min((sceneElapsed - startAt) / 2, 1)
+        const t  = clamp01((sceneElapsed - startAt) / 1.5)
         const sc = springBounce(t)
-        const om = ornamentMeshes[oi]!
-        if (!om.visible) om.visible = true
-        om.scale.setScalar(sc)
+        ornMeshes[oi]!.visible = true
+        ornMeshes[oi]!.scale.setScalar(sc)
+        ornGlows[oi]!.visible  = sc > 0.05
       }
     }
 
-    // ── Gifts spring in (10–12s) ─────────────────────────────────────────────
-    if (sceneElapsed >= 10) {
-      for (let gi = 0; gi < 3; gi++) {
-        const t  = Math.min((sceneElapsed - 10) / 2, 1)
-        const sc = springBounce(t)
-        const gm = giftMeshes[gi]!
-        if (!gm.visible && t > 0) gm.visible = true
-        gm.scale.setScalar(sc)
-      }
-    }
-
-    // ── Gold star falls (12–14s) ──────────────────────────────────────────────
+    // 12–14s: star descends and lands
     if (sceneElapsed >= 12) {
-      if (!starMesh.visible) starMesh.visible = true
-      const fallT = Math.min((sceneElapsed - 12) / 2, 1)
-      starMesh.position.set(0, 3 - fallT * 1.5, 0)
-      // Gentle rotation
-      starMesh.rotation.y = sceneElapsed * 2
+      const fallT = clamp01((sceneElapsed - 12) / 2)
+      const startY = TREE_Y0 + TREE_H + 2.6
+      const landY  = starTopY
+      const curY   = startY + (landY - startY) * fallT
+      const sc     = springBounce(fallT)
+
+      starSprite.visible     = true
+      starGlow.visible       = true
+      starSprite.position.y  = curY
+      starGlow.position.y    = curY
+      starSprite.scale.setScalar(sc * 1.2)
+      starGlow.scale.setScalar(sc * 2.0)
+      topLight.intensity     = sc * 3.0
 
       if (fallT >= 1 && !starLanded) {
         starLanded = true
         onTopStarLand()
-        topStarLight.intensity = 2
-        flashMesh.visible = true
       }
     }
 
-    // ── Star landing flash (after landing) ───────────────────────────────────
+    // After landing: twinkle
     if (starLanded) {
-      const landingTime  = 14  // 12 + 2
-      const flashElapsed = sceneElapsed - landingTime
-      if (flashElapsed >= 0 && flashElapsed < 0.5) {
-        flashMesh.visible = true
-        const flashT = flashElapsed / 0.5
-        flashMesh.scale.setScalar(flashT * 3)
-        flashMat.opacity = 1 - flashT
-      } else if (flashElapsed >= 0.5) {
-        flashMesh.visible = false
-      }
+      const tw = 0.85 + 0.15 * Math.sin(sceneElapsed * 4.2)
+      topLight.intensity = 3.0 * tw
+      starSprite.scale.setScalar(1.2 * tw)
+      starGlow.scale.setScalar(2.0 * (0.7 + 0.3 * Math.sin(sceneElapsed * 2.1)))
     }
-
-    // ── Falling snow ──────────────────────────────────────────────────────────
-    for (let si = 0; si < SNOW_COUNT; si++) {
-      snowPositions[si * 3 + 1] -= 0.3 * dt
-      if (snowPositions[si * 3 + 1] < -3) {
-        snowPositions[si * 3 + 1] = 3
-      }
-    }
-    snowPosAttr.needsUpdate = true
   }
 
-  // ── setScale ──────────────────────────────────────────────────────────────
+  // ── setScale ───────────────────────────────────────────────────────────────
   function setScale(s: number): void {
     treeRoot.scale.setScalar(s)
   }
 
-  // ── dispose ───────────────────────────────────────────────────────────────
+  // ── dispose ────────────────────────────────────────────────────────────────
   function dispose(): void {
-    treeRoot.remove(ambientLight)
-    treeRoot.remove(keyLight)
+    scene.remove(treeRoot)
 
-    treeRoot.remove(trunkMesh)
+    baseGeo.dispose()
+    material.dispose()
+    atlas.dispose()
+
     trunkGeo.dispose()
     trunkMat.dispose()
 
-    for (let li = 0; li < 5; li++) {
-      const cm = coneMeshes[li]!
-      cm.remove(needleInstances[li]!)
-      treeRoot.remove(cm)
-      coneGeos[li]!.dispose()
-      coneMats[li]!.dispose()
-      needleInstances[li]!.dispose()
-    }
-    needleGeo.dispose()
-    needleMat.dispose()
-
-    treeRoot.remove(garlandMesh)
     garlandGeo.dispose()
     garlandMat.dispose()
 
-    treeRoot.remove(lightSphereInstances)
-    lightSphereGeo.dispose()
-    lightSphereMat.dispose()
-    lightSphereInstances.dispose()
+    lightGeo.dispose()
+    lightMat.dispose()
 
-    for (const pl of pointLights) {
-      treeRoot.remove(pl)
+    ornGeo.dispose()
+    for (let oi = 0; oi < ORN_COUNT; oi++) {
+      ornMats[oi]!.dispose()
+      ;(ornGlows[oi]!.material as THREE.SpriteMaterial).map?.dispose()
+      ornGlows[oi]!.material.dispose()
     }
 
-    for (let oi = 0; oi < 8; oi++) {
-      treeRoot.remove(ornamentMeshes[oi]!)
-      ornamentMats[oi]!.dispose()
-    }
-    ornamentGeo.dispose()
-    if (nameTexture) nameTexture.dispose()
-
-    for (let gi = 0; gi < 3; gi++) {
-      treeRoot.remove(giftMeshes[gi]!)
-      giftMats[gi]!.dispose()
-    }
-    giftGeo.dispose()
-
-    treeRoot.remove(starMesh)
-    starGeo.dispose()
-    starMat.dispose()
-
-    treeRoot.remove(flashMesh)
-    flashGeo.dispose()
-    flashMat.dispose()
-
-    treeRoot.remove(topStarLight)
-
-    treeRoot.remove(snowPoints)
-    snowGeo.dispose()
-    snowMat.dispose()
-
-    scene.remove(treeRoot)
+    ;(starSprite.material as THREE.SpriteMaterial).map?.dispose()
+    starSprite.material.dispose()
+    ;(starGlow.material as THREE.SpriteMaterial).map?.dispose()
+    starGlow.material.dispose()
   }
 
   return { tick, setScale, dispose }

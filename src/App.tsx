@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { GiftFilm } from './film/giftFilm'
 import { lookupGuest } from './crypto/lookup'
-import { isValidDate, daysAlive, isDecember24To26, isTodayBirthday, daysUntilBirthday } from './utils/dates'
+import { isValidDate, daysAlive, isTodayBirthday, daysUntilBirthday } from './utils/dates'
 import { AmbientPlayer } from './audio/SongPlayer'
 import { ANIMATION_SONG, LOGIN_SONG, COPY } from './config'
 import type { DecryptedGuest } from './types'
@@ -11,14 +11,10 @@ import './film/loginPanel.css'
 
 function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
   const isBirthday = isTodayBirthday(guest.birthday, today)
-  const isChristmasPeriod = isDecember24To26(today)
   const daysUntil = daysUntilBirthday(guest.birthday, today)
   const birthYear = parseInt(guest.birthday.slice(0, 4), 10)
   const age2027 = 2027 - birthYear
-  const greeting = isChristmasPeriod
-    ? `Merry Christmas and Happy New Year, ${guest.displayName}.`
-    : `Happy New Year, ${guest.displayName}.`
-  const lines = [greeting, ...guest.message.split('\n')]
+  const lines = [`Happy New Year, ${guest.displayName}.`, ...guest.message.split('\n')]
   if (isBirthday) {
     lines.push('And happy birthday. This one is your day.')
   } else {
@@ -95,7 +91,6 @@ export default function App() {
         if (tParam !== null) {
           const sec = parseFloat(tParam)
           if (!isNaN(sec) && filmRef.current) {
-            const today = new Date()
             filmRef.current.setGuest({
               name: 'Test',
               birthday: '2001-12-15',
@@ -106,7 +101,7 @@ export default function App() {
                 'In 2027 you turn 30.',
                 '\u2014 Fouad',
               ],
-              christmas: isDecember24To26(today),
+              texts: { tree: 'Happy New Year, Test' },
             })
             filmRef.current.seek(sec)
           }
@@ -325,12 +320,17 @@ export default function App() {
 
         const today    = new Date()
         const days     = daysAlive(guest.birthday, today)
-        const christmas = isDecember24To26(today)
         const lines    = buildMessageLines(guest, today)
 
         // Build geometry while "Looking for your star…" is still visible.
         // birthday is required for the moon-phase scene.
-        filmRef.current?.setGuest({ name: guest.displayName, birthday: guest.birthday, days, lines, christmas })
+        filmRef.current?.setGuest({
+          name: guest.displayName,
+          birthday: guest.birthday,
+          days,
+          lines,
+          texts: { tree: `Happy New Year, ${guest.displayName}` },
+        })
 
         // Panel fades out now; film starts 350 ms later (matches CSS transition).
         // Keep ambient playing — scheduleShowAudio will fade it out 3 s before the show song.

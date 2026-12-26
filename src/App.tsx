@@ -127,9 +127,11 @@ export default function App() {
       if (document.hidden) {
         if (filmRef.current) filmRef.current.paused = true
         audioCtxRef.current?.suspend()
+        ambientRef.current?.setPaused(true)
       } else {
         if (filmRef.current) filmRef.current.paused = false
         void audioCtxRef.current?.resume()
+        ambientRef.current?.setPaused(false)
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
@@ -382,6 +384,7 @@ export default function App() {
     const next = !muted
     setMuted(next)
     mutedRef.current = next
+    ambientRef.current?.setMuted(next)
     const ctx = audioCtxRef.current
     if (ctx && showMuteRef.current) {
       showMuteRef.current.gain.setValueAtTime(next ? 0 : 1, ctx.currentTime)

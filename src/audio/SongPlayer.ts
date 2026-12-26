@@ -153,88 +153,52 @@ export class SongPlayer {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Login-page ambient player — HTMLAudioElement, loops without decoding the
-// entire file.
-//
-// Design principles:
-//   • Gesture listener is registered SYNCHRONOUSLY in the constructor so a fast
-//     user interaction (before any play() promise resolves) is never missed.
-//   • `keydown` is included so audio starts the moment the user types their name.
-//   • dispose() removes DOM listeners immediately — prevents StrictMode's
-//     artificial first-cleanup from leaking handlers onto the second mount.
-//
-// Autoplay tiers (most permissive → least):
-//   1. volume=0, no mute  — Chrome may allow this silently; fades in with no click.
-//   2. muted=true          — universally allowed; gesture handler unmutes + fades in.
-//   3. gesture-only        — strict iOS fallback; plays on first tap/key/click.
-// ---------------------------------------------------------------------------
+// Phones only allow sound once a touch ends: pointerdown and touchstart do not count.
+const UNLOCK_EVENTS = ['pointerup', 'touchend', 'click', 'keydown'] as const
+
+/** Login-page ambient player: an HTMLAudioElement, so the whole file is never decoded. */
 export class AmbientPlayer {
   private el: HTMLAudioElement
   private disposed = false
-  private gestureHandler: (() => void) | null = null
-  private started = false   // true once audible playback has been committed
+  private started = false   // true once the browser has accepted playback
+  private readonly volume: number
+  private readonly fadeInSec: number
 
   constructor(file: string, volume: number, fadeInSec: number) {
+    this.volume = volume
+    this.fadeInSec = fadeInSec
     this.el = new Audio(file)
     this.el.loop = true
     this.el.volume = 0
     this.el.preload = 'auto'
 
-    // ── Register gesture listener NOW, synchronously, before any async work ──
-    // This prevents the race condition where the user interacts while play() is
-    // still pending and the listener hasn't been added yet.
-    this.registerGestureHandler(() => {
-      if (this.started || this.disposed) return
-      this.started = true
-      this.el.muted = false
-      if (this.el.paused) {
-        // Audio hasn't started (muted play also failed) — start inside gesture
-        void this.el.play()
-          .then(() => { if (!this.disposed) this.fadeInVolume(volume, fadeInSec) })
-          .catch(() => {})
-      } else {
-        // Audio is playing muted — just unmute and fade in
-        this.fadeInVolume(volume, fadeInSec)
-      }
-    })
-
-    // ── Tier 1: unmuted, volume=0 (Chrome may allow as silent autoplay) ──────
-    void this.el.play().then(() => {
-      if (this.started || this.disposed) return
-      this.started = true
-      this.clearGestureHandler()   // no longer need a gesture
-      this.fadeInVolume(volume, fadeInSec)
-    }).catch(() => {
-      if (this.disposed) return
-      // ── Tier 2: muted=true (universally allowed without gesture) ────────────
-      this.el.muted = true
-      void this.el.play()
-        .then(() => { /* playing muted — gesture handler will unmute */ })
-        .catch(() => {
-          // ── Tier 3: even muted blocked — gesture handler plays from scratch ──
-          if (!this.disposed) this.el.muted = false
-        })
-    })
+    for (const type of UNLOCK_EVENTS) document.addEventListener(type, this.tryStart)
+    this.tryStart()
   }
 
-  private registerGestureHandler(fn: () => void): void {
-    const handler = () => { this.clearGestureHandler(); fn() }
-    this.gestureHandler = handler
-    document.addEventListener('pointerdown', handler, { once: true })
-    document.addEventListener('touchstart',  handler, { once: true, passive: true })
-    document.addEventListener('click',       handler, { once: true })
-    document.addEventListener('keydown',     handler, { once: true })
+  // The listeners stay until play() succeeds, so a refused attempt is retried on the next touch
+  private tryStart = (): void => {
+    if (this.started || this.disposed) return
+    this.el.play().then(() => {
+      if (this.started || this.disposed) return
+      this.started = true
+      this.removeUnlockListeners()
+      this.fadeInVolume(this.volume, this.fadeInSec)
+    }).catch(() => {})
   }
 
-  private clearGestureHandler(): void {
-    if (!this.gestureHandler) return
-    const h = this.gestureHandler
-    this.gestureHandler = null
-    document.removeEventListener('pointerdown', h)
-    document.removeEventListener('touchstart',  h)
-    document.removeEventListener('click',       h)
-    document.removeEventListener('keydown',     h)
+  private removeUnlockListeners(): void {
+    for (const type of UNLOCK_EVENTS) document.removeEventListener(type, this.tryStart)
+  }
+
+  setMuted(muted: boolean): void {
+    this.el.muted = muted
+  }
+
+  setPaused(paused: boolean): void {
+    if (!this.started || this.disposed) return
+    if (paused) this.el.pause()
+    else void this.el.play().catch(() => {})
   }
 
   private fadeInVolume(target: number, durationSec: number): void {
@@ -266,7 +230,7 @@ export class AmbientPlayer {
 
   dispose(): void {
     this.disposed = true
-    this.clearGestureHandler()   // remove DOM listeners immediately
+    this.removeUnlockListeners()
     this.el.pause()
     this.el.src = ''
   }

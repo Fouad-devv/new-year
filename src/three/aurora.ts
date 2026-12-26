@@ -17,9 +17,11 @@ varying vec2 vUv;
 void main() {
   vUv = uv;
   vec3 pos = position;
-  // Wave the vertices: top more than bottom (scaled by vUv.y = pos in uv-space)
-  pos.x += sin(uTime * 0.5 + pos.y * 0.3) * 0.5;
-  pos.y += cos(uTime * 0.3 + pos.x * 0.2) * 0.2;
+  // Multi-frequency curtain waves — wider plane means more visible undulation
+  float nx = (vUv.x - 0.5) * 2.0;  // -1 to 1 across width
+  pos.x += sin(uTime * 0.4 + pos.y * 0.25 + nx * 1.2) * 1.2;
+  pos.x += sin(uTime * 0.7 + pos.y * 0.6  + nx * 0.8) * 0.4;
+  pos.y += cos(uTime * 0.3 + nx * 0.5) * 0.3;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
 }
 `
@@ -30,8 +32,10 @@ uniform float uAlpha;
 varying vec2 vUv;
 
 void main() {
-  // Top bright (vUv.y = 1), bottom transparent (vUv.y = 0)
-  gl_FragColor = vec4(uColor, vUv.y * uAlpha);
+  // Fade top→bright, bottom→transparent; also fade left+right edges
+  float vertFade = vUv.y * vUv.y;
+  float edgeFade = 1.0 - smoothstep(0.3, 0.5, abs(vUv.x - 0.5) * 2.0);
+  gl_FragColor = vec4(uColor, vertFade * edgeFade * uAlpha);
 }
 `
 
@@ -52,16 +56,17 @@ interface RibbonConfig {
 
 export function createAurora(scene: THREE.Scene): AuroraHandle {
   const configs: RibbonConfig[] = [
-    { color: new THREE.Color('#3DF2B0'), z: -15, x: -3, driftSpeed: 0.02 },
-    { color: new THREE.Color('#37C8F5'), z: -17, x:  0, driftSpeed: 0.03 },
-    { color: new THREE.Color('#A06BFF'), z: -20, x:  3, driftSpeed: 0.04 },
+    { color: new THREE.Color('#3DF2B0'), z: -18, x: -4,  driftSpeed: 0.012 },
+    { color: new THREE.Color('#37C8F5'), z: -22, x:  1,  driftSpeed: 0.018 },
+    { color: new THREE.Color('#A06BFF'), z: -26, x:  5,  driftSpeed: 0.025 },
   ]
 
   const meshes: THREE.Mesh[] = []
   const materials: THREE.ShaderMaterial[] = []
 
   for (const cfg of configs) {
-    const geo = new THREE.PlaneGeometry(0.8, 8, 10, 20)
+    // Wide curtain — 12 units across, 10 tall, many segments for fluid waves
+    const geo = new THREE.PlaneGeometry(12, 10, 40, 30)
 
     const mat = new THREE.ShaderMaterial({
       vertexShader: AURORA_VERT,
@@ -77,9 +82,8 @@ export function createAurora(scene: THREE.Scene): AuroraHandle {
     })
 
     const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.set(cfg.x, 0, cfg.z)
-    // Slight tilt so the ribbon faces the camera at an angle
-    mesh.rotation.x = Math.PI * 0.08
+    mesh.position.set(cfg.x, 2, cfg.z)
+    mesh.rotation.x = Math.PI * 0.05
 
     scene.add(mesh)
     meshes.push(mesh)
@@ -109,7 +113,7 @@ export function createAurora(scene: THREE.Scene): AuroraHandle {
 
       mat.uniforms.uTime.value = elapsed
 
-      const fadeIn = Math.min(elapsed / 3, 1) * 0.6
+      const fadeIn = Math.min(elapsed / 3, 1) * 0.35
       const fadeOut = fadeOutStart >= 0
         ? Math.max(0, 1 - (elapsed - fadeOutStart) / fadeOutDuration)
         : 1

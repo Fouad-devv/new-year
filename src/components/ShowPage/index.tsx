@@ -422,7 +422,6 @@ export default function ShowPage({
 
     const reducedMotion = reducedMotionRef.current
     const sceneEntry = audioCtx.currentTime
-    let swirlRaf = 0
     let gradRaf = 0
     let disposed = false
     let gradientTimer: ReturnType<typeof setTimeout> | null = null
@@ -442,28 +441,7 @@ export default function ShowPage({
 
       audioEngineRef.current?.startBells()
 
-      if (reducedMotion) {
-        starFieldRef.current?.formText(positions)
-        return
-      }
-
-      // Swirl for 2s, then form the name
-      const swirlStart = performance.now()
-      const swirlMs = 2000
-      starFieldRef.current?.swirl(0)
-
-      function animateSwirl() {
-        const elapsed = performance.now() - swirlStart
-        const t = Math.min(elapsed / swirlMs, 1)
-        starFieldRef.current?.swirl(t)
-
-        if (t < 1 && !disposed) {
-          swirlRaf = requestAnimationFrame(animateSwirl)
-        } else if (!disposed) {
-          starFieldRef.current?.formText(positions)
-        }
-      }
-      swirlRaf = requestAnimationFrame(animateSwirl)
+      starFieldRef.current?.formText(positions)
     }
 
     void run()
@@ -502,7 +480,6 @@ export default function ShowPage({
     return () => {
       disposed = true
       if (gradientTimer !== null) clearTimeout(gradientTimer)
-      if (swirlRaf) cancelAnimationFrame(swirlRaf)
       cancelAnimationFrame(gradRaf)
       starFieldRef.current?.setNameGradient(false)
       sparklesRef.current?.dispose()
@@ -543,15 +520,15 @@ export default function ShowPage({
       // Camera Z scaled for portrait screens so the full flower fits
       const aspect = window.innerWidth / window.innerHeight
       const flowerCamZ = aspect < 1
-        ? Math.max(5, 5 / aspect)   // portrait: increase z so flower fits
-        : 5                           // landscape: default
+        ? Math.max(8, 8 / aspect)   // portrait: increase z so full bouquet fits
+        : 7                           // landscape: default
       starFieldRef.current?.setCameraZ(flowerCamZ)
 
-      import('../../three/bouquet').then(({ createSingleRose }) => {
+      import('../../three/bouquet').then(({ createFullBouquet }) => {
         if (disposed) return
         const ctx3d = starFieldRef.current?.getScene()
         if (!ctx3d) return
-        flowerHandle = createSingleRose(
+        flowerHandle = createFullBouquet(
           ctx3d.scene,
           ctx3d.camera,
           effectiveGuest.displayName,
@@ -820,8 +797,8 @@ export default function ShowPage({
         const fwInterval = Math.floor((elapsed - 9) * 3.5)
         if (fwInterval > lastFwSpawn) {
           lastFwSpawn = fwInterval
-          const x        = (Math.random() * 2 - 1) * 2.5
-          const y        = (Math.random() * 2 - 1) * 1.5
+          const x        = (Math.random() * 2 - 1) * 4.5
+          const y        = (Math.random() * 2 - 1) * 2.5
           const colorHex = COLORS.fireworks[Math.floor(Math.random() * COLORS.fireworks.length)]!
           const type     = fireworkTypes[Math.floor(Math.random() * fireworkTypes.length)]
           const fw       = fireworksHandle

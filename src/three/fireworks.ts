@@ -19,9 +19,9 @@ export interface FireworksHandle {
 // Constants
 // ---------------------------------------------------------------------------
 
-const MAX_PARTICLES = 2000
-const RISER_DURATION = 1  // seconds to rise before burst
-const RISER_HEIGHT   = 4  // world units risen
+const MAX_PARTICLES = 4000
+const RISER_DURATION = 0.8  // seconds to rise before burst
+const RISER_HEIGHT   = 6    // world units risen
 
 // ---------------------------------------------------------------------------
 // Particle data
@@ -187,7 +187,7 @@ export function createFireworks(scene: THREE.Scene): FireworksHandle {
     p.vx = 0; p.vy = 0; p.vz = 0
     p.age = 0; p.maxAge = 0.3
     p.r = color.r; p.g = color.g; p.b = color.b
-    p.gravity = 0; p.size = 60
+    p.gravity = 0; p.size = 90
     p.isGlitterParent = false; p.childrenSpawned = false
   }
 
@@ -225,20 +225,20 @@ export function createFireworks(scene: THREE.Scene): FireworksHandle {
   function burstRoundShell(bx: number, by: number, bz: number, color: THREE.Color): void {
     assignLight(bx, by, bz, color)
     spawnFlash(bx, by, bz, color)
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 280; i++) {
       const p = allocParticle()
       if (!p) break
       const theta = Math.random() * Math.PI * 2
       const phi   = Math.acos(2 * Math.random() - 1)
-      const spd   = 2.0
+      const spd   = 2.8 + Math.random() * 0.6
       p.alive = true
       p.x = bx; p.y = by; p.z = bz
       p.vx = spd * Math.sin(phi) * Math.cos(theta)
       p.vy = spd * Math.sin(phi) * Math.sin(theta)
       p.vz = spd * Math.cos(phi)
-      p.age = 0; p.maxAge = 2
+      p.age = 0; p.maxAge = 2.5
       p.r = color.r; p.g = color.g; p.b = color.b
-      p.gravity = 0.15; p.size = 4
+      p.gravity = 0.18; p.size = 7
       p.isGlitterParent = false; p.childrenSpawned = false
     }
   }
@@ -247,17 +247,17 @@ export function createFireworks(scene: THREE.Scene): FireworksHandle {
     const color = new THREE.Color(0xFFD36E)
     assignLight(bx, by, bz, color)
     spawnFlash(bx, by, bz, color)
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 160; i++) {
       const p = allocParticle()
       if (!p) break
       p.alive = true
       p.x = bx; p.y = by; p.z = bz
-      p.vx = (Math.random() - 0.5) * 1.0
-      p.vy = 1.5 + Math.random() * 0.5
-      p.vz = (Math.random() - 0.5) * 1.0
-      p.age = 0; p.maxAge = 3
+      p.vx = (Math.random() - 0.5) * 1.6
+      p.vy = 2.0 + Math.random() * 1.0
+      p.vz = (Math.random() - 0.5) * 1.6
+      p.age = 0; p.maxAge = 3.5
       p.r = color.r; p.g = color.g; p.b = color.b
-      p.gravity = 0.4; p.size = 4
+      p.gravity = 0.5; p.size = 6
       p.isGlitterParent = false; p.childrenSpawned = false
     }
   }
@@ -265,19 +265,19 @@ export function createFireworks(scene: THREE.Scene): FireworksHandle {
   function burstRing(bx: number, by: number, bz: number, color: THREE.Color): void {
     assignLight(bx, by, bz, color)
     spawnFlash(bx, by, bz, color)
-    const N = 60
+    const N = 100
     for (let i = 0; i < N; i++) {
       const p = allocParticle()
       if (!p) break
       const angle = (i / N) * Math.PI * 2
       p.alive = true
       p.x = bx; p.y = by; p.z = bz
-      p.vx = Math.cos(angle) * 2
+      p.vx = Math.cos(angle) * 3.0
       p.vy = 0
-      p.vz = Math.sin(angle) * 2
-      p.age = 0; p.maxAge = 1.5
+      p.vz = Math.sin(angle) * 3.0
+      p.age = 0; p.maxAge = 2.0
       p.r = color.r; p.g = color.g; p.b = color.b
-      p.gravity = 0; p.size = 4
+      p.gravity = 0.05; p.size = 6
       p.isGlitterParent = false; p.childrenSpawned = false
     }
   }
@@ -307,28 +307,27 @@ export function createFireworks(scene: THREE.Scene): FireworksHandle {
   function burstHeart(bx: number, by: number, bz: number, color: THREE.Color): void {
     assignLight(bx, by, bz, color)
     spawnFlash(bx, by, bz, color)
-    const N = 60
+    const N = 100
     for (let i = 0; i < N; i++) {
       const p = allocParticle()
       if (!p) break
       const t     = (i / N) * Math.PI * 2
-      // Heart parametric (normalized to radius ≈ 1)
       const hxRaw = 16 * Math.pow(Math.sin(t), 3)
       const hyRaw = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)
       const hx    = hxRaw / 17
       const hy    = hyRaw / 17
-      const scale = 0.08
+      const scale = 0.1
       p.alive = true
       p.x = bx + hx * scale
       p.y = by + hy * scale
       p.z = bz
       const len = Math.sqrt(hx * hx + hy * hy) || 1
-      p.vx = (hx / len) * 1.5
-      p.vy = (hy / len) * 1.5
-      p.vz = (Math.random() - 0.5) * 0.5
-      p.age = 0; p.maxAge = 2
+      p.vx = (hx / len) * 2.2
+      p.vy = (hy / len) * 2.2
+      p.vz = (Math.random() - 0.5) * 0.8
+      p.age = 0; p.maxAge = 2.5
       p.r = color.r; p.g = color.g; p.b = color.b
-      p.gravity = 0.15; p.size = 4
+      p.gravity = 0.18; p.size = 7
       p.isGlitterParent = false; p.childrenSpawned = false
     }
   }

@@ -4,6 +4,7 @@ export interface SolarSystemHandle {
   dispose(): void
   setFormFocused(focused: boolean): void
   flyToEarth(): void
+  startFlight(onApproachEarth: () => void): void
   onPlanetLabel?: (name: string, opacity: number) => void
 }
 
@@ -221,7 +222,7 @@ void main() {
   let lastInputTime = performance.now()
   let driftActive = false
 
-  // Fly animation state
+  // Fly animation state (planet-click, 2s)
   let flyActive = false
   let flyStartPos = new THREE.Vector3()
   let flyTargetPos = new THREE.Vector3()
@@ -232,6 +233,17 @@ void main() {
   let flyProgress = 0
   const FLY_DURATION = 2.0  // seconds
 
+  // Cinematic flight state (login → Earth dive, 5.5s)
+  let cinActive = false
+  let cinStartTime = 0
+  const CIN_DURATION = 5.5
+  let cinOnApproach: (() => void) | null = null
+  let cinApproachFired = false
+  const cinStartPos = new THREE.Vector3()
+  const cinCtrl1 = new THREE.Vector3()
+  const cinCtrl2 = new THREE.Vector3()
+  const cinEarthPos = new THREE.Vector3()
+
   let labelTimeout: ReturnType<typeof setTimeout> | null = null
 
   const handle: SolarSystemHandle = {
@@ -240,6 +252,26 @@ void main() {
     setFormFocused(f) { formFocused = f },
     flyToEarth() {
       startFly(INIT_CAM_POS, INIT_CAM_TARGET)
+    },
+    startFlight(onApproachEarth) {
+      flyActive = false
+      cinActive = true
+      cinApproachFired = false
+      cinStartTime = performance.now()
+      cinOnApproach = onApproachEarth
+
+      cinStartPos.copy(camera.position)
+      cinEarthPos.copy(earthMesh.position)
+
+      // Control point 1: arc upward between start and Earth
+      cinCtrl1.set(
+        cinStartPos.x * 0.55 + cinEarthPos.x * 0.45,
+        Math.max(cinStartPos.y, 5) + 12,
+        cinStartPos.z * 0.55 + cinEarthPos.z * 0.45,
+      )
+      // Control point 2: approach Earth from above-front (10 units out)
+      const toEarth = cinEarthPos.clone().sub(cinStartPos).normalize()
+      cinCtrl2.copy(cinEarthPos).addScaledVector(toEarth, -10).add(new THREE.Vector3(0, 3, 0))
     },
   }
 
@@ -425,6 +457,48 @@ void main() {
     const now = performance.now()
     const dt = Math.min((now - lastTime) / 1000, 0.1)  // seconds, capped
     lastTime = now
+
+    // Cinematic flight (login → Earth)
+    if (cinActive) {
+      const elapsed = (now - cinStartTime) / 1000
+      const t = Math.min(elapsed / CIN_DURATION, 1)
+      // Ease: smoothstep for the first half, power curve for the final dive
+      const te = t < 0.6 ? t * t * (3 - 2 * t) : 0.648 + (t - 0.6) * (t - 0.6) * 2.5 * (1 / 0.4)
+      const tClamped = Math.min(te, 1)
+      const mt = 1 - tClamped
+
+      // Cubic bezier P0→P1→P2→P3
+      camera.position.set(
+        mt*mt*mt*cinStartPos.x + 3*mt*mt*tClamped*cinCtrl1.x + 3*mt*tClamped*tClamped*cinCtrl2.x + tClamped*tClamped*tClamped*cinEarthPos.x,
+        mt*mt*mt*cinStartPos.y + 3*mt*mt*tClamped*cinCtrl1.y + 3*mt*tClamped*tClamped*cinCtrl2.y + tClamped*tClamped*tClamped*cinEarthPos.y,
+        mt*mt*mt*cinStartPos.z + 3*mt*mt*tClamped*cinCtrl1.z + 3*mt*tClamped*tClamped*cinCtrl2.z + tClamped*tClamped*tClamped*cinEarthPos.z,
+      )
+      camera.lookAt(cinEarthPos)
+
+      if (!cinApproachFired && t >= 0.65) {
+        cinApproachFired = true
+        cinOnApproach?.()
+        cinOnApproach = null
+      }
+
+      if (t >= 1) cinActive = false
+
+      // Keep planets animated but skip regular controls and collision guard
+      sunMesh.rotation.y += 0.0003
+      earthMesh.rotation.y += 0.0004
+      cloudOffset += 0.00005
+      ;(earthMat.uniforms['uCloudOffset'] as { value: number }).value = cloudOffset
+      ;(earthMat.uniforms['uSunPos'] as { value: THREE.Vector3 }).value.copy(sunMesh.position)
+      moonAngle += 0.002
+      moonMesh.position.set(
+        earthMesh.position.x + Math.cos(moonAngle) * 3,
+        earthMesh.position.y,
+        earthMesh.position.z + Math.sin(moonAngle) * 3,
+      )
+      saturnMesh.rotation.y += 0.0002
+      renderer.render(scene, camera)
+      return
+    }
 
     // Auto-drift
     const timeSinceInput = (now - lastInputTime) / 1000

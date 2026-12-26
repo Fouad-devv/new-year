@@ -17,7 +17,9 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
   const [name, setName] = useState('')
   const [localState, setLocalState] = useState<'idle' | 'looking' | 'error'>('idle')
   const [flickering, setFlickering] = useState(false)
+  const [flightOverlay, setFlightOverlay] = useState(0)
   const [exploreMode, setExploreMode] = useState(false)
+  const flightRafRef = useRef(0)
   const [planetLabel, setPlanetLabel] = useState('')
   const [planetLabelOpacity, setPlanetLabelOpacity] = useState(0)
   const [showHint, setShowHint] = useState(true)
@@ -68,9 +70,11 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
     }).catch(console.warn)
     return () => {
       disposed = true
+      cancelAnimationFrame(flightRafRef.current)
       solarRef.current?.dispose()
       solarRef.current = null
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function handleBirthdayChange(dd: string, mm: string, yyyy: string) {
@@ -119,11 +123,37 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
           x: (rect.left + rect.width / 2) / window.innerWidth * 2 - 1,
           y: -((rect.top + rect.height / 2) / window.innerHeight * 2 - 1),
         } : { x: 0, y: 0 }
-        solarRef.current?.dispose()
-        solarRef.current = null
+
         ambientRef.current?.fadeOut(1.5)
         ambientRef.current = null
-        onGuestFound(guest, audioCtxRef.current!, starNDC)
+
+        const capturedGuest = guest
+        const capturedCtx = audioCtxRef.current!
+        const capturedNDC = starNDC
+
+        function onApproachEarth() {
+          // Fade to white over 1.4s, then hand off to ShowPage
+          const start = performance.now()
+          const dur = 1400
+          function fadeWhite() {
+            const p = Math.min((performance.now() - start) / dur, 1)
+            setFlightOverlay(p)
+            if (p < 1) {
+              flightRafRef.current = requestAnimationFrame(fadeWhite)
+            } else {
+              solarRef.current?.dispose()
+              solarRef.current = null
+              onGuestFound(capturedGuest, capturedCtx, capturedNDC)
+            }
+          }
+          flightRafRef.current = requestAnimationFrame(fadeWhite)
+        }
+
+        if (solarRef.current) {
+          solarRef.current.startFlight(onApproachEarth)
+        } else {
+          onGuestFound(capturedGuest, capturedCtx, capturedNDC)
+        }
       } else {
         setLocalState('error')
       }
@@ -141,6 +171,21 @@ export function LoginPage({ onGuestFound, state }: LoginPageProps) {
     <div className={styles.root} onPointerDown={startAmbientOnce}>
       {/* Solar system canvas — full screen behind everything */}
       <canvas ref={canvasRef} className={styles.solarCanvas} aria-hidden="true" />
+
+      {/* Flight overlay — fades white as camera dives into Earth */}
+      {flightOverlay > 0 && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: '#ffffff',
+            opacity: flightOverlay,
+            pointerEvents: 'none',
+            zIndex: 100,
+          }}
+          aria-hidden="true"
+        />
+      )}
 
       {/* Planet name label */}
       {planetLabel && (

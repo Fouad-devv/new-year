@@ -28,6 +28,9 @@ function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
   return lines
 }
 
+const REEL = { src: '/reel.mp4', sound: '/audio/reel-audio.m4a', seconds: 9 }
+const REEL_LEAD_IN = 2.6  // must match REEL_IN in giftFilm.js: seconds from CUES.reel to the first video frame
+
 const LIGHT_COLORS = ['#ffcf7a', '#ff5a5a', '#5fe39a', '#6cb8ff', '#ff86c4']
 const LIGHTS = Array.from({ length: 13 }, (_, i) => ({
   key: i,
@@ -50,13 +53,13 @@ export default function App() {
   const showSrcRef  = useRef<AudioBufferSourceNode | null>(null)
   const showGainRef = useRef<GainNode | null>(null)   // has the volume/fade schedule
   const showMuteRef = useRef<GainNode | null>(null)   // 1 = unmuted, 0 = muted
+  const reelSrcRef  = useRef<AudioBufferSourceNode | null>(null)
   const ambFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mutedRef    = useRef(false)
 
   // Film timing constants, populated when the film module loads
   const cuesRef       = useRef<Record<string, number>>({ burst: 85 })
   const filmLengthRef = useRef(0)  // 0 = not yet loaded; always read from FILM_LENGTH
-  const showActiveRef = useRef(false)
 
   const nameRef  = useRef<HTMLInputElement>(null)
   const ddRef    = useRef<HTMLInputElement>(null)
@@ -78,7 +81,7 @@ export default function App() {
       try {
         filmRef.current = createGiftFilm(containerRef.current, {
           textures: '/textures/',
-          reel: { src: '/reel.mp4', seconds: 9 },
+          reel: { src: REEL.src, seconds: REEL.seconds },
         })
         // Read FILM_LENGTH from the instance: createGiftFilm updates it when reel is set
         filmLengthRef.current = filmRef.current.FILM_LENGTH
@@ -159,10 +162,12 @@ export default function App() {
     ambientRef.current = null
 
     const src  = showSrcRef.current;  showSrcRef.current  = null
+    const reel = reelSrcRef.current;  reelSrcRef.current  = null
     const gain = showGainRef.current; showGainRef.current = null
     const mute = showMuteRef.current; showMuteRef.current = null
 
-    try { src?.stop() } catch { /* already stopped */ }
+    try { src?.stop() }  catch { /* already stopped */ }
+    try { reel?.stop() } catch { /* already stopped */ }
     // Delay disconnect slightly to avoid a click on abrupt stop
     setTimeout(() => {
       try { gain?.disconnect() } catch {}
@@ -170,44 +175,48 @@ export default function App() {
     }, 100)
   }
 
-  function scheduleShowSong(ctx: AudioContext, startTime: number) {
-    const BURST    = cuesRef.current.burst ?? 85
+  function scheduleShowAudio(ctx: AudioContext, startTime: number) {
+    const cues     = cuesRef.current
+    const BURST    = cues.burst ?? 85
     const FILM_LEN = filmLengthRef.current
     if (!FILM_LEN) return  // film not yet loaded (should never happen in practice)
 
-    void fetch(ANIMATION_SONG.file)
-      .then(r => r.arrayBuffer())
-      .then(ab => ctx.decodeAudioData(ab))
+    const load = (url: string) =>
+      fetch(url).then(r => r.arrayBuffer()).then(ab => ctx.decodeAudioData(ab))
+
+    // Gain chain: song → volumeGain → duckGain → muteGain → destination, reel → muteGain
+    const muteGain = ctx.createGain()
+    const duckGain = ctx.createGain()
+    muteGain.gain.value = mutedRef.current ? 0 : 1
+    duckGain.connect(muteGain)
+    muteGain.connect(ctx.destination)
+    showMuteRef.current = muteGain
+
+    // stopShowAudio clears showMuteRef, so a sound that loads after its show ended is dropped
+    const showEnded = () => showMuteRef.current !== muteGain
+
+    load(ANIMATION_SONG.file)
       .then(audioBuf => {
-        if (!showActiveRef.current) return  // show ended while buffer was loading
+        if (showEnded()) return
 
         const songDur = audioBuf.duration
         // If the song is longer than burst, start at 0 without loop at burst
         const filmSongStart = songDur <= BURST ? BURST - songDur : 0
         const loopAtBurst   = songDur <= BURST
 
-        // Schedule ambient fade-out 3 s before the show song starts
-        const now = ctx.currentTime
-        const msUntilAmbientFade = Math.max(
-          0,
-          (startTime + filmSongStart - 3 - now) * 1000
-        )
-        if (ambFadeTimerRef.current) clearTimeout(ambFadeTimerRef.current)
-        ambFadeTimerRef.current = setTimeout(() => {
-          ambientRef.current?.fadeOut(3)
-          ambientRef.current = null
-        }, msUntilAmbientFade)
-
-        // Build gain chain: src → volumeGain → muteGain → destination
-        const muteGain = ctx.createGain()
-        muteGain.gain.value = mutedRef.current ? 0 : 1
-        muteGain.connect(ctx.destination)
-        showMuteRef.current = muteGain
-
-        const volumeGain   = ctx.createGain()
+        const now          = ctx.currentTime
         const songCtxStart = startTime + filmSongStart
         const isLate       = now >= songCtxStart
 
+        // Re-checks the audio clock because it stops while the tab is hidden and timers do not
+        const fadeAmbient = () => {
+          const wait = (songCtxStart - 3 - ctx.currentTime) * 1000
+          if (wait > 50) ambFadeTimerRef.current = setTimeout(fadeAmbient, wait)
+          else ambientRef.current?.fadeOut(3)
+        }
+        fadeAmbient()
+
+        const volumeGain = ctx.createGain()
         if (isLate) {
           // Buffer loaded after the song should have started — play at full volume immediately
           volumeGain.gain.setValueAtTime(ANIMATION_SONG.volume, now)
@@ -219,20 +228,11 @@ export default function App() {
           )
         }
 
-        // Duck the show song −60% while the reel plays, restore after
-        const REEL_CUE = cuesRef.current.reel ?? 125
-        const REEL_DUR = 9  // matches the encoded reel duration
-        const DUCK_VOL = ANIMATION_SONG.volume * 0.4
-        volumeGain.gain.setValueAtTime(ANIMATION_SONG.volume, startTime + REEL_CUE)
-        volumeGain.gain.linearRampToValueAtTime(DUCK_VOL, startTime + REEL_CUE + 1)
-        volumeGain.gain.setValueAtTime(DUCK_VOL, startTime + REEL_CUE + REEL_DUR)
-        volumeGain.gain.linearRampToValueAtTime(ANIMATION_SONG.volume, startTime + REEL_CUE + REEL_DUR + 1)
-
         // Schedule fade-out for last 4 seconds of the film
         const filmEnd = startTime + FILM_LEN
         volumeGain.gain.setValueAtTime(ANIMATION_SONG.volume, filmEnd - 4)
         volumeGain.gain.linearRampToValueAtTime(0, filmEnd)
-        volumeGain.connect(muteGain)
+        volumeGain.connect(duckGain)
         showGainRef.current = volumeGain
 
         const src = ctx.createBufferSource()
@@ -248,6 +248,32 @@ export default function App() {
         showSrcRef.current = src
       })
       .catch(err => console.warn('Show song failed to load:', err))
+
+    // The engine sets back === reel when it could not load the video, and skips the scene
+    if (cues.back <= cues.reel) return
+
+    // The <video> stays muted: iPhones refuse to autoplay it with sound outside a tap
+    load(REEL.sound)
+      .then(reelBuf => {
+        if (showEnded()) return
+
+        const sceneStart = startTime + cues.reel
+        const videoStart = sceneStart + REEL_LEAD_IN
+        const videoEnd   = videoStart + REEL.seconds
+
+        const reelSrc = ctx.createBufferSource()
+        reelSrc.buffer = reelBuf
+        reelSrc.connect(muteGain)
+        reelSrc.start(videoStart, Math.max(0, ctx.currentTime - videoStart))
+        reelSrcRef.current = reelSrc
+
+        // Song down 60% for the whole scene, back up when the video ends
+        duckGain.gain.setValueAtTime(1, sceneStart)
+        duckGain.gain.linearRampToValueAtTime(0.4, sceneStart + 1)
+        duckGain.gain.setValueAtTime(0.4, videoEnd)
+        duckGain.gain.linearRampToValueAtTime(1, videoEnd + 1)
+      })
+      .catch(err => console.warn('Reel sound failed to load:', err))
   }
 
   function handleDateInput(
@@ -307,9 +333,8 @@ export default function App() {
         filmRef.current?.setGuest({ name: guest.displayName, birthday: guest.birthday, days, lines, christmas })
 
         // Panel fades out now; film starts 350 ms later (matches CSS transition).
-        // Keep ambient playing — scheduleShowSong will fade it out 3 s before the show song.
+        // Keep ambient playing — scheduleShowAudio will fade it out 3 s before the show song.
         setShowMode(true)
-        showActiveRef.current = true
         submittingRef.current = false
 
         const ctx = audioCtxRef.current!
@@ -319,8 +344,8 @@ export default function App() {
           // Keep FILM_LENGTH in sync (createGiftFilm sets it; reel option may update it)
           if (filmRef.current) filmLengthRef.current = filmRef.current.FILM_LENGTH
 
-          // Load and schedule show song in background — film plays immediately
-          scheduleShowSong(ctx, startTime)
+          // Load and schedule the song and the reel's sound in background — film plays immediately
+          scheduleShowAudio(ctx, startTime)
 
           filmRef.current?.play(
             () => ctx.currentTime - startTime,
@@ -328,7 +353,6 @@ export default function App() {
               calm: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
               onEnd: () => {
                 stopShowAudio()
-                showActiveRef.current = false
                 setShowMode(false)
                 setExploreActive(false)
                 setMuted(false)

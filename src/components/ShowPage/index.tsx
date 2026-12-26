@@ -10,7 +10,7 @@ import StarField from '../../three/StarField'
 import type { StarFieldHandle } from '../../three/StarField'
 import type { AuroraHandle } from '../../three/aurora'
 import type { SparklesHandle } from '../../three/sparkles'
-import type { FlowerHandle } from '../../three/flower'
+import type { BouquetHandle } from '../../three/bouquet'
 import type { TreeHandle } from '../../three/tree'
 import type { FireworksHandle } from '../../three/fireworks'
 import styles from './ShowPage.module.css'
@@ -124,7 +124,7 @@ export default function ShowPage({
 
   // Scene 5 visual state
   const [treeTextOpacity, setTreeTextOpacity] = useState(0)
-  const flowerHandleRef = useRef<FlowerHandle | null>(null)
+  const flowerHandleRef = useRef<BouquetHandle | null>(null)
 
   // Scene 6 visual state (reduced-motion only year text)
   const [midnightYear, setMidnightYear] = useState('')
@@ -521,13 +521,13 @@ export default function ShowPage({
     starFieldRef.current?.reset()
 
     setScene2Opacity(0)
-    setLiveText('One petal for every year of you.')
+    setLiveText('Every petal is written with your name.')
 
     audioEngineRef.current?.transitionTo('waltz', 2000)
 
     const sceneEntry = audioCtx.currentTime
     const reducedMotion = reducedMotionRef.current
-    let flowerHandle: FlowerHandle | null = null
+    let flowerHandle: BouquetHandle | null = null
     let flowerRaf = 0
     let disposed = false
     let textShown = false
@@ -547,15 +547,14 @@ export default function ShowPage({
         : 5                           // landscape: default
       starFieldRef.current?.setCameraZ(flowerCamZ)
 
-      import('../../three/flower').then(({ createFlower }) => {
+      import('../../three/bouquet').then(({ createSingleRose }) => {
         if (disposed) return
         const ctx3d = starFieldRef.current?.getScene()
         if (!ctx3d) return
-        flowerHandle = createFlower(
+        flowerHandle = createSingleRose(
           ctx3d.scene,
           ctx3d.camera,
-          effectiveGuest.birthday,
-          (progress) => audioEngineRef.current?.setWaltzIntensity(progress),
+          effectiveGuest.displayName,
           flowerCamZ,
         )
       }).catch(() => {})
@@ -1221,7 +1220,7 @@ export default function ShowPage({
           style={{ top: '70%', opacity: flowerTextOpacity }}
           aria-hidden="true"
         >
-          One petal for every year of you.
+          Every petal is written with your name.
         </div>
 
         {/* Scene 5: tree text — fades in at sceneElapsed ≈ 10s */}

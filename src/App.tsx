@@ -10,6 +10,8 @@ import { CreatorOrnament } from './creator/CreatorOrnament'
 import './film/loginPanel.css'
 
 function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
+  if (guest.texts) return guest.message.split('\n')
+
   const isBirthday = isTodayBirthday(guest.birthday, today)
   const daysUntil = daysUntilBirthday(guest.birthday, today)
   const birthYear = parseInt(guest.birthday.slice(0, 4), 10)
@@ -312,13 +314,16 @@ export default function App() {
     if (noteRef.current) noteRef.current.textContent = COPY.loginLooking
 
     lookupGuest(name, birthday)
-      .then(guest => {
+      .then(async guest => {
         if (!guest) {
           submittingRef.current = false
           // Never reveal which field (name or birthday) is wrong
           if (noteRef.current) noteRef.current.textContent = COPY.loginError
           return
         }
+
+        // The name is drawn on canvas, which does not wait for a font to download
+        await document.fonts.load('600 100px Amiri', guest.displayName).catch(() => {})
 
         const today    = new Date()
         const days     = daysAlive(guest.birthday, today)
@@ -331,7 +336,7 @@ export default function App() {
           birthday: guest.birthday,
           days,
           lines,
-          texts: { tree: `Happy New Year, ${guest.displayName}` },
+          texts: { tree: `Happy New Year, ${guest.displayName}`, ...guest.texts },
         })
 
         // Panel fades out now; film starts 350 ms later (matches CSS transition).

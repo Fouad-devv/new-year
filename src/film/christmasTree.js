@@ -116,7 +116,7 @@ export function createChristmasTree({ renderer, name = 'Sara', quality = 1 } = {
   for (let i = 0; i < 6000 && balls.length < 74; i++) { const t = tips[Math.floor(R() * tips.length)]; if (t.h < 0.9 && t.h > 0.05 && far(balls, t.p, balls.length < 30 ? 0.36 : 0.25) && (!big || t.p.distanceTo(big.p) > 0.42)) { balls.push({ p: t.p }); hang(t.p.clone().multiply(V(1.03, 1, 1.03)), mix(0.082, 0.042, t.h) * (0.8 + 0.4 * R()), mats[Math.floor(R() * mats.length)], t.h); } }
   if (big) { // the ornament that carries the name
     const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512; const g = cv.getContext('2d'); g.fillStyle = '#a30f28'; g.fillRect(0, 0, 1024, 512); g.fillStyle = '#ffd98a'; g.fillRect(0, 158, 1024, 7); g.fillRect(0, 347, 1024, 7);
-    g.textAlign = 'center'; g.textBaseline = 'middle'; let px = 130; g.font = `600 ${px}px Fraunces, Georgia, serif`; const w = g.measureText(name).width; if (w > 330) g.font = `600 ${px * 330 / w}px Fraunces, Georgia, serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle'; let px = 130; g.font = `600 ${px}px Fraunces, Amiri, Georgia, serif`; const w = g.measureText(name).width; if (w > 330) g.font = `600 ${px * 330 / w}px Fraunces, Amiri, Georgia, serif`;
     g.fillText(name, 256, 258); g.fillText(name, 768, 258); const tex = keep(new THREE.CanvasTexture(cv)); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
     const mat = shiny('#ffffff', 0.3, 0.2); mat.map = tex; mat.envMapIntensity = 0.4; hang(big.p.clone().add(V(0, 0.02, 0.1)), 0.155, mat, big.h).rotation.y = -Math.PI;
   }

@@ -16,6 +16,7 @@ interface GuestEntry {
   aliases: string[]
   birthday: string
   message: string
+  texts?: Record<string, string>
 }
 
 const guests: GuestEntry[] = JSON.parse(
@@ -65,6 +66,7 @@ for (const guest of guests) {
       displayName: guest.displayName,
       birthday: guest.birthday,
       message: guest.message,
+      texts: guest.texts,
     })
 
     const iv = new Uint8Array(12)

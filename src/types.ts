@@ -1,3 +1,5 @@
+import type { GiftFilmGuest } from './film/giftFilm'
+
 export type AppState = 'login' | 'looking' | 'error' | 'show'
 export type SceneName = 'SHOOTING_STAR' | 'YOUR_DAYS' | 'YOUR_NAME' | 'FLOWER' | 'TREE' | 'MIDNIGHT' | 'MESSAGE' | 'RETURN'
 
@@ -5,6 +7,7 @@ export interface DecryptedGuest {
   displayName: string
   birthday: string        // 'YYYY-MM-DD'
   message: string
+  texts?: GiftFilmGuest['texts']  // own film texts; message is then shown exactly as written
 }
 
 // Shape of src/guests.generated.json

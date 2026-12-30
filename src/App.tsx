@@ -4,6 +4,8 @@ import type { GiftFilm } from './film/giftFilm'
 import { lookupGuest } from './crypto/lookup'
 import { isValidDate, daysAlive, isTodayBirthday, daysUntilBirthday } from './utils/dates'
 import { AmbientPlayer } from './audio/SongPlayer'
+import { loadSound, readySound } from './audio/loadSound'
+import { playYearTicks } from './audio/yearTicks'
 import { ANIMATION_SONG, LOGIN_SONG, COPY } from './config'
 import type { DecryptedGuest } from './types'
 import { CreatorOrnament } from './creator/CreatorOrnament'
@@ -28,6 +30,11 @@ function buildMessageLines(guest: DecryptedGuest, today: Date): string[] {
 
 const REEL = { src: '/reel.mp4', sound: '/audio/reel-audio.m4a', seconds: 9 }
 const REEL_LEAD_IN = 2.6  // must match REEL_IN in giftFilm.js: seconds from CUES.reel to the first video frame
+
+// The opening soundtrack, 20.5 s, timed to the film: second 0 of the file is second 0 of film.play
+const WHOOSH = { sound: '/audio/opening-sound.mp3', start: 0, volume: 0.9 }
+
+const prefersCalm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // Browsers only allow this during a tap, click or key press. iPhones do not have it at all.
 async function goFullscreen(): Promise<void> {
@@ -58,7 +65,8 @@ export default function App() {
   const showGainRef = useRef<GainNode | null>(null)   // has the volume/fade schedule
   const showMuteRef = useRef<GainNode | null>(null)   // 1 = unmuted, 0 = muted
   const reelSrcRef  = useRef<AudioBufferSourceNode | null>(null)
-  const ambFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const whooshSrcRef = useRef<AudioBufferSourceNode | null>(null)
+  const stopTicksRef = useRef<(() => void) | null>(null)
   const mutedRef    = useRef(false)
 
   // Film timing constants, populated when the film module loads
@@ -120,6 +128,10 @@ export default function App() {
     const ambient = new AmbientPlayer(LOGIN_SONG.file, LOGIN_SONG.volume, LOGIN_SONG.fadeIn)
     ambientRef.current = ambient
 
+    // Ready before the guest presses Enter, so the opening and the show song start on time
+    if (!prefersCalm()) loadSound(WHOOSH.sound).catch(() => {})
+    loadSound(ANIMATION_SONG.file).catch(() => {})
+
     return () => {
       cancelled = true
       filmRef.current?.dispose()
@@ -173,20 +185,20 @@ export default function App() {
   }, [])
 
   function stopShowAudio() {
-    if (ambFadeTimerRef.current) {
-      clearTimeout(ambFadeTimerRef.current)
-      ambFadeTimerRef.current = null
-    }
+    stopTicksRef.current?.()
+    stopTicksRef.current = null
     ambientRef.current?.dispose()
     ambientRef.current = null
 
     const src  = showSrcRef.current;  showSrcRef.current  = null
     const reel = reelSrcRef.current;  reelSrcRef.current  = null
+    const whoosh = whooshSrcRef.current; whooshSrcRef.current = null
     const gain = showGainRef.current; showGainRef.current = null
     const mute = showMuteRef.current; showMuteRef.current = null
 
     try { src?.stop() }  catch { /* already stopped */ }
     try { reel?.stop() } catch { /* already stopped */ }
+    try { whoosh?.stop() } catch { /* already stopped */ }
     // Delay disconnect slightly to avoid a click on abrupt stop
     setTimeout(() => {
       try { gain?.disconnect() } catch {}
@@ -194,16 +206,13 @@ export default function App() {
     }, 100)
   }
 
-  function scheduleShowAudio(ctx: AudioContext, startTime: number) {
+  function scheduleShowAudio(ctx: AudioContext, startTime: number, birthYear: number, calm: boolean) {
     const cues     = cuesRef.current
     const BURST    = cues.burst ?? 85
     const FILM_LEN = filmLengthRef.current
     if (!FILM_LEN) return  // film not yet loaded (should never happen in practice)
 
-    const load = (url: string) =>
-      fetch(url).then(r => r.arrayBuffer()).then(ab => ctx.decodeAudioData(ab))
-
-    // Gain chain: song → volumeGain → duckGain → muteGain → destination, reel → muteGain
+    // Gain chain: song → volumeGain → duckGain → muteGain → destination, opening, ticks and reel → muteGain
     const muteGain = ctx.createGain()
     const duckGain = ctx.createGain()
     muteGain.gain.value = mutedRef.current ? 0 : 1
@@ -214,26 +223,49 @@ export default function App() {
     // stopShowAudio clears showMuteRef, so a sound that loads after its show ended is dropped
     const showEnded = () => showMuteRef.current !== muteGain
 
-    load(ANIMATION_SONG.file)
+    if (!calm) {
+      const playOpening = (openingBuf: AudioBuffer) => {
+        if (showEnded()) return
+
+        // If loading was late, join it where it should be by now
+        const start = startTime + WHOOSH.start
+        const from  = Math.max(start, ctx.currentTime)
+
+        const gain = ctx.createGain()
+        gain.gain.value = WHOOSH.volume
+        gain.connect(muteGain)
+
+        const src = ctx.createBufferSource()
+        src.buffer = openingBuf
+        src.connect(gain)
+        src.start(from, from - start)
+        whooshSrcRef.current = src
+      }
+      const opening = readySound(WHOOSH.sound)
+      if (opening) playOpening(opening)
+      else loadSound(WHOOSH.sound).then(playOpening).catch(err => console.warn('Opening sound failed to load:', err))
+
+      // Old browsers can lack a node the ticks need: the film must start anyway
+      try {
+        stopTicksRef.current = playYearTicks(ctx, muteGain, startTime, birthYear)
+      } catch (err) {
+        console.warn('Year ticks failed:', err)
+      }
+    }
+
+    loadSound(ANIMATION_SONG.file)
       .then(audioBuf => {
         if (showEnded()) return
 
         const songDur = audioBuf.duration
-        // If the song is longer than burst, start at 0 without loop at burst
-        const filmSongStart = songDur <= BURST ? BURST - songDur : 0
+        // If the song is longer than burst, start at 0 without loop at burst.
+        // The calm version has no opening sound, so the song starts with the film
+        const filmSongStart = !calm && songDur <= BURST ? BURST - songDur : 0
         const loopAtBurst   = songDur <= BURST
 
         const now          = ctx.currentTime
         const songCtxStart = startTime + filmSongStart
-        const isLate       = now >= songCtxStart
-
-        // Re-checks the audio clock because it stops while the tab is hidden and timers do not
-        const fadeAmbient = () => {
-          const wait = (songCtxStart - 3 - ctx.currentTime) * 1000
-          if (wait > 50) ambFadeTimerRef.current = setTimeout(fadeAmbient, wait)
-          else ambientRef.current?.fadeOut(3)
-        }
-        fadeAmbient()
+        const isLate       = now > songCtxStart + 0.1  // a song that starts with the film is not late
 
         const volumeGain = ctx.createGain()
         if (isLate) {
@@ -272,7 +304,7 @@ export default function App() {
     if (cues.back <= cues.reel) return
 
     // The <video> stays muted: iPhones refuse to autoplay it with sound outside a tap
-    load(REEL.sound)
+    loadSound(REEL.sound)
       .then(reelBuf => {
         if (showEnded()) return
 
@@ -358,24 +390,31 @@ export default function App() {
         })
 
         // Panel fades out now; film starts 350 ms later (matches CSS transition).
-        // Keep ambient playing — scheduleShowAudio will fade it out 3 s before the show song.
+        // The login song fades with the panel: it must be off when the opening sound starts.
         setShowMode(true)
+        ambientRef.current?.fadeOut(0.3)
         submittingRef.current = false
 
         const ctx = audioCtxRef.current!
 
         setTimeout(() => {
-          const startTime = ctx.currentTime
+          // iPhones ignore volume changes and slow phones miss frames, so do not rely on the fade alone
+          ambientRef.current?.dispose()
+          ambientRef.current = null
+
+          // Slightly ahead, so the opening sound is not cut while the first frame is drawn
+          const startTime = ctx.currentTime + 0.1
           // Keep FILM_LENGTH in sync (createGiftFilm sets it; reel option may update it)
           if (filmRef.current) filmLengthRef.current = filmRef.current.FILM_LENGTH
 
           // Load and schedule the song and the reel's sound in background — film plays immediately
-          scheduleShowAudio(ctx, startTime)
+          const calm = prefersCalm()
+          scheduleShowAudio(ctx, startTime, parseInt(guest.birthday.slice(0, 4), 10), calm)
 
           filmRef.current?.play(
             () => ctx.currentTime - startTime,
             {
-              calm: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+              calm,
               onEnd: () => {
                 stopShowAudio()
                 setShowMode(false)

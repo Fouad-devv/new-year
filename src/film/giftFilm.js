@@ -18,9 +18,9 @@ import { moonOf } from './moonPhase.js';
 
 const FOV = 32, TAN = Math.tan(FOV * Math.PI / 360), TAU = Math.PI * 2, V = (x, y, z) => new THREE.Vector3(x, y, z);
 const cl = (x) => Math.min(1, Math.max(0, x)), mix = (a, b, t) => a + (b - a) * t, ease = (a, b, t) => { const x = cl((t - a) / (b - a)); return x * x * x * (x * (6 * x - 15) + 10); };
-export let FILM_LENGTH = 134; // becomes longer by itself when a reel is used
+export let FILM_LENGTH = 139.5; // becomes longer by itself when a reel is used
 // One timeline. Change a cue here and every camera move, light and text follows it.
-export const CUES = { flight: 0, birth: 7, star: 19, days: 23, name: 34, bouquet: 43, tree: 63, midnight: 78, burst: 85, world: 91, message: 111, reel: 125, back: 125 };
+export const CUES = { flight: 0, birth: 7, star: 19, days: 23, name: 34, bouquet: 43, tree: 63, midnight: 78, burst: 85, world: 91, message: 111, reel: 130.5, back: 130.5 };
 const REEL_IN = 2.6, REEL_OUT = 1.6; // seconds around the video: the stars build the frame, then carry it away
 // Midnight around the world: name on screen, latitude, longitude, second when it lights up. The last one is the brightest.
 export const CITIES = [{ name: 'Tokyo', lat: 35.7, lon: 139.7, at: 94.4 }, { name: 'Dubai', lat: 25.2, lon: 55.3, at: 97 }, { name: 'Paris', lat: 48.9, lon: 2.35, at: 99.4 }, { name: 'New York', lat: 40.7, lon: -74, at: 102 }, { name: 'Morocco', lat: 33.6, lon: -7.6, at: 105.2, big: true }];

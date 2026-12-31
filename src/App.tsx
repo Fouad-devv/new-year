@@ -279,10 +279,13 @@ export default function App() {
           )
         }
 
-        // Schedule fade-out for last 4 seconds of the film
-        const filmEnd = startTime + FILM_LEN
-        volumeGain.gain.setValueAtTime(ANIMATION_SONG.volume, filmEnd - 4)
-        volumeGain.gain.linearRampToValueAtTime(0, filmEnd)
+        // Schedule fade-out for last 4 seconds of the film.
+        // If the song would start again inside that fade, finish at its natural end instead
+        const filmEnd     = startTime + FILM_LEN
+        const lastRestart = songCtxStart + Math.floor((filmEnd - songCtxStart) / songDur) * songDur
+        const songEnd     = filmEnd - lastRestart < 4 ? lastRestart : filmEnd
+        volumeGain.gain.setValueAtTime(ANIMATION_SONG.volume, songEnd - 4)
+        volumeGain.gain.linearRampToValueAtTime(0, songEnd)
         volumeGain.connect(duckGain)
         showGainRef.current = volumeGain
 
@@ -295,7 +298,7 @@ export default function App() {
         const startOffset = isLate ? (now - songCtxStart) % songDur : 0
         const startWhen   = isLate ? now + 0.001 : songCtxStart
         src.start(startWhen, startOffset)
-        src.stop(filmEnd + 0.1)
+        src.stop(songEnd + 0.1)
         showSrcRef.current = src
       })
       .catch(err => console.warn('Show song failed to load:', err))

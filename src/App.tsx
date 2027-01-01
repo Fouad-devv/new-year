@@ -36,12 +36,6 @@ const WHOOSH = { sound: '/audio/opening-sound.mp3', start: 0, volume: 0.9 }
 
 const prefersCalm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-// Browsers only allow this during a tap, click or key press. iPhones do not have it at all.
-async function goFullscreen(): Promise<void> {
-  if (document.fullscreenElement) return
-  await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
-}
-
 const LIGHT_COLORS = ['#ffcf7a', '#ff5a5a', '#5fe39a', '#6cb8ff', '#ff86c4']
 const LIGHTS = Array.from({ length: 13 }, (_, i) => ({
   key: i,
@@ -156,20 +150,6 @@ export default function App() {
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [])
-
-  // Full screen on the first tap or key. Stops once accepted, so a guest who leaves it is not forced back.
-  useEffect(() => {
-    const stop = () => {
-      document.removeEventListener('click', onFirstUse)
-      document.removeEventListener('keydown', onFirstUse)
-    }
-    function onFirstUse() {
-      goFullscreen().then(stop).catch(() => {})
-    }
-    document.addEventListener('click', onFirstUse)
-    document.addEventListener('keydown', onFirstUse)
-    return stop
   }, [])
 
   // Keep form above phone keyboard
@@ -348,9 +328,6 @@ export default function App() {
     // AudioContext MUST be created synchronously before any await (iOS)
     if (!audioCtxRef.current) audioCtxRef.current = new AudioContext()
     void audioCtxRef.current.resume()
-
-    // Go fullscreen — must be inside the user gesture, before any await
-    void goFullscreen().catch(() => {})
 
     const name = nameRef.current?.value.trim() ?? ''
     const dd   = parseInt(ddRef.current?.value   ?? '', 10)
